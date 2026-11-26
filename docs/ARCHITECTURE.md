@@ -353,7 +353,8 @@ makes the service fall back to the newest decoder the file itself offers.
   — same key ordering as `SidecarStagingStore`, for the same `deletingPathExtension()` collision
   reason documented there.
 - **`PhotoAsset.derivedFrom`** does three jobs at once: it marks an asset as derived (suppressing
-  `sooc`), names the original whose filename the rename must be built from (the staging key's digits
+  `sooc`; `AutoMetadataRules.isDeveloped` also accepts a decoder keyword, for iPad-developed JPEGs
+  that reach the Mac import with no `derivedFrom`), names the original whose filename the rename must be built from (the staging key's digits
   would otherwise be harvested as a sequence), and keys the store. `CaptureSet.representative`
   deliberately prefers a non-derived member so developing a file never changes which tile represents
   its set — skip and processed state are keyed by representative path.

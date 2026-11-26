@@ -468,7 +468,11 @@ default settings, the point being Apple's engine applied to the file as the came
 - **Naming**: the decoder that actually ran goes in the filename's art-filter slot and the keywords
   as `RAW9`/`RAW8` (§4). It is decoder-honest, not aspirational: a file that had to fall back reads
   `RAW8`. A developed file never gets the `sooc` keyword, and never gets the "In camera effect"
-  description note — a RAW carries no in-camera effect.
+  description note — a RAW carries no in-camera effect. An iPad-developed JPEG reaches the Mac's
+  import as a plain `.jpg`, so there the `RAW9`/`RAW8` keyword alone marks it as developed. The
+  app's own keywords (decoder, camera, lens, art filter, `sooc`) always keep the app's spelling:
+  AI providers are asked for lowercase keywords and echo `RAW9` back as `raw9`, so a case variant
+  is respelled in place rather than kept.
 - **Storage**: the derivative is staged in Application Support, never written to the SD card (which
   may be full, and stays in use across a multi-day trip — the same reasoning as the iPad's sidecar
   staging). It is trashed once Process & Move has verified it into the library — but **not until the
@@ -482,8 +486,11 @@ default settings, the point being Apple's engine applied to the file as the came
   file per camera at folder load. For those it offers **Develop RAW**, which renders into the same
   app-storage staging as the Mac, splices the JPEG into the capture set and stages `RAW9` plus the
   RAW's own description, keywords and GPS in the derivative's sidecar draft. Process & Move then
-  names and copies it like any other file. A spent derivative is trashed on the next load of its
-  folder.
+  names and copies it like any other file. A processed derivative is removed on the next load of
+  its folder — deleted outright, since the iPad app container has no Trash — matched by filename,
+  because the recorded path embeds a container ID that changes on reinstall. Settings > Staged
+  Edits > **Clear Developed RAW JPEGs** sweeps the store by hand, for leftovers whose card has
+  since been reformatted.
 - For any other RAW (the S9 `.RW2` on 27.3) the iPad instead offers **Mark for RAW develop**, which
   stages a marker keyword in the sidecar and badges the tile; the marker rides Process & Move into
   the destination `.xmp`, and the Mac's "Import from iPad" develops the file via DNG and strips the
