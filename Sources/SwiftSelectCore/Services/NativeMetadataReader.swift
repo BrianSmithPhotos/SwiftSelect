@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import Foundation
 import ImageIO
 
@@ -127,6 +128,12 @@ public struct NativeMetadataReader: Sendable {
     /// EXIF orientation for us, so (unlike the exiftool path in `image_loader.py`/
     /// `ExifToolClient`) there's no separate manual orientation-correction step needed.
     public func extractPreview(at url: URL, maxPixelSize: Int = 2048) throws -> CGImage {
+        #if os(iOS)
+            // iOS ImageIO ignores `FromImageAlways` for a RAW and hands back the camera's embedded
+            // JPEG, look and all (a sepia art filter, say), so the grid and the AI would see the look
+            // rather than the plain image the Mac shows. Proven on an S9 RW2, 2026-11-30.
+            if PhotoAssetLoader.isRaw(url) { return try developPreview(at: url, maxPixelSize: maxPixelSize) }
+        #endif
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
             throw NativeMetadataError.unreadableFile
         }
@@ -141,6 +148,25 @@ public struct NativeMetadataReader: Sendable {
         }
         return thumbnail
     }
+
+    /// Develops a RAW's own sensor data with `CIRAWFilter`, never its embedded JPEG, scaled so the
+    /// long edge is at most `maxPixelSize`. Draft mode trades demosaic quality for speed, which a
+    /// preview can afford. `CIRAWFilter` applies the EXIF orientation itself. Internal, not iOS-only,
+    /// so the Mac test suite can run it.
+    func developPreview(at url: URL, maxPixelSize: Int) throws -> CGImage {
+        guard let filter = CIRAWFilter(imageURL: url) else { throw NativeMetadataError.unreadableFile }
+        let longEdge = max(filter.nativeSize.width, filter.nativeSize.height)
+        guard longEdge > 0 else { throw NativeMetadataError.unreadableFile }
+        filter.scaleFactor = Float(min(1, CGFloat(maxPixelSize) / longEdge))
+        filter.isDraftModeEnabled = true
+        guard let image = filter.outputImage,
+            let developed = Self.previewContext.createCGImage(image, from: image.extent.integral)
+        else { throw NativeMetadataError.unreadableFile }
+        return developed
+    }
+
+    /// One context for every preview: a `CIContext` is costly to make and safe to share across threads.
+    private static let previewContext = CIContext()
 
     /// Same as `extractPreview(at:maxPixelSize:)` but decodes on a background thread — for
     /// SwiftUI callers, where decoding a RAW preview on the caller's actor would block the UI.

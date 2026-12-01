@@ -196,6 +196,26 @@ final class NativeMetadataReaderTests: XCTestCase {
         XCTAssertEqual(widths, Array(repeating: 1, count: 100))
     }
 
+    /// The iOS RAW route. `samples/` is gitignored, so this skips when the RAF isn't there.
+    func testDevelopPreviewScalesARawToTheRequestedLongEdge() throws {
+        let raw = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("samples/DSCF5072.RAF")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: raw.path), "samples/DSCF5072.RAF absent")
+
+        let preview = try NativeMetadataReader().developPreview(at: raw, maxPixelSize: 512)
+
+        XCTAssertEqual(Double(max(preview.width, preview.height)), 512, accuracy: 1)
+    }
+
+    func testDevelopPreviewThrowsForMissingFile() {
+        let missingURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent(UUID().uuidString)
+            .appendingPathExtension("rw2")
+
+        XCTAssertThrowsError(try NativeMetadataReader().developPreview(at: missingURL, maxPixelSize: 512))
+    }
+
     func testExtractPreviewAsyncThrowsForMissingFile() async {
         let missingURL = FileManager.default.temporaryDirectory
             .appendingPathComponent(UUID().uuidString)
