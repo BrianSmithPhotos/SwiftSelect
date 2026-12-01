@@ -422,6 +422,14 @@ exist nowhere but the index, and the photographs they describe are on the NAS.
   (`Documents/ProcessedLibrary`), not user-picked — a Google-Drive-mounted destination was considered
   and ruled out (Drive's background sync could race with the copy+SHA-256 verify above). See
   docs/ARCHITECTURE.md "iPad file access & sidecar staging".
+- **Open in myGreycard (iPad, RAWs only).** One frame can be edited in myGreycard (greycard-ipad)
+  before its set is processed. The button copies the RAW, verified, under the name Process & Move
+  would give it, and writes the same `.xmp` sidecar, into `Handoff/` in the App Group
+  `group.photos.briansmith.handoff`, then opens `mygreycard://open?file=NAME`. myGreycard writes
+  the sidecar's title, caption, keywords, GPS and shot ids into its JPEG export and empties the
+  folder once the RAW is open. Nothing is marked processed and `ProcessedLibrary` is untouched, so
+  a later Process & Move runs as usual. The art-filter note, camera look and focus distance are
+  left out: the export is myGreycard's rendering, not the camera's. (`HandoffService`)
 - **Finishing iPad-processed files on the Mac.** An iPad-processed file is only half done: with no
   `exiftool` there, the in-camera art filter reaches neither the filename nor the keywords, and
   description/keywords/GPS live only in the `.xmp` sidecar beside each image. The Mac app's "Import
