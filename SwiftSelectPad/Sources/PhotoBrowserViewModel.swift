@@ -1144,17 +1144,7 @@ final class PhotoBrowserViewModel {
                 var asset = asset
                 processStatusMessage =
                     "Processing \(processedFileCount + 1) of \(assets.count): \(asset.url.lastPathComponent)"
-                if !asset.isVideo, let draft = try? stagingStore.stagedDraft(for: asset.url) {
-                    asset.descriptionText = draft.description
-                    asset.keywords = draft.keywords
-                    // Recover a GPS fix staged in an earlier session that this run's in-memory asset
-                    // lost on reload (originals carry no GPS, so `NativeMetadataReader` re-reads none).
-                    if asset.gpsLatitude == nil, let gps = draft.gps {
-                        asset.gpsLatitude = gps.latitude
-                        asset.gpsLongitude = gps.longitude
-                        asset.gpsAltitude = gps.altitude
-                    }
-                }
+                if !asset.isVideo { asset = Self.withStagedDraft(asset, from: stagingStore) }
                 do {
                     if asset.isVideo {
                         // Staged inside the package rather than moved: the iPad can't reach
@@ -1185,6 +1175,64 @@ final class PhotoBrowserViewModel {
                 processStatusMessage =
                     "Processed \(successCount)/\(assets.count) file(s); \(failures.count) failed:\n"
                     + failures.joined(separator: "\n")
+            }
+        }
+    }
+
+    /// `asset` with its staged description, keywords and GPS, as Process & Move writes them.
+    private static func withStagedDraft(_ asset: PhotoAsset, from store: SidecarStagingStore) -> PhotoAsset {
+        guard let draft = try? store.stagedDraft(for: asset.url) else { return asset }
+        var asset = asset
+        asset.descriptionText = draft.description
+        asset.keywords = draft.keywords
+        // Recover a GPS fix staged in an earlier session that this run's in-memory asset
+        // lost on reload (originals carry no GPS, so `NativeMetadataReader` re-reads none).
+        if asset.gpsLatitude == nil, let gps = draft.gps {
+            asset.gpsLatitude = gps.latitude
+            asset.gpsLongitude = gps.longitude
+            asset.gpsAltitude = gps.altitude
+        }
+        return asset
+    }
+
+    /// The App Group shared with myGreycard, and the folder in it both apps use.
+    private static let handoffGroup = "group.photos.briansmith.handoff"
+
+    /// "Open in myGreycard": copies the RAW and its sidecar into the shared folder, under the name
+    /// Process & Move would give it, then opens myGreycard on it. Nothing is marked processed and
+    /// the library is untouched, so the frame can still be processed with its set later.
+    func openInMyGreycard(_ asset: PhotoAsset) {
+        guard !isProcessing else { return }
+        guard let folder = FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: Self.handoffGroup)?
+            .appendingPathComponent("Handoff", isDirectory: true)
+        else {
+            processStatusMessage = "myGreycard's shared folder is not available."
+            return
+        }
+        isProcessing = true
+        processStatusMessage = "Handing \(asset.url.lastPathComponent) to myGreycard..."
+        let identity = shotTagsByAssetID()[asset.id]
+        let batch = sessionBatch
+        Task {
+            defer { isProcessing = false }
+            guard let stagingStore = await ensureSidecarStagingStore() else { return }
+            let asset = Self.withStagedDraft(asset, from: stagingStore)
+            do {
+                let copy = try await HandoffService().handOff(
+                    asset: asset, renameContext: RenameContext(asset: asset, batch: batch),
+                    to: folder, identity: identity)
+                var link = URLComponents()
+                link.scheme = "mygreycard"
+                link.host = "open"
+                link.queryItems = [URLQueryItem(name: "file", value: copy.lastPathComponent)]
+                guard let url = link.url, await UIApplication.shared.open(url) else {
+                    processStatusMessage = "myGreycard did not open. Is it installed?"
+                    return
+                }
+                processStatusMessage = "Opened \(copy.lastPathComponent) in myGreycard."
+            } catch {
+                processStatusMessage = "Could not hand over: \(error.localizedDescription)"
             }
         }
     }

@@ -309,6 +309,13 @@ struct MetadataPanelView: View {
             }
             .disabled(viewModel.captureSets.isEmpty || viewModel.isProcessing)
 
+            if PhotoAssetLoader.isRaw(asset.url) {
+                Button("Open in myGreycard") {
+                    viewModel.openInMyGreycard(asset)
+                }
+                .disabled(viewModel.isProcessing)
+            }
+
             if viewModel.isProcessing {
                 ProgressView(
                     value: Double(viewModel.processedFileCount),

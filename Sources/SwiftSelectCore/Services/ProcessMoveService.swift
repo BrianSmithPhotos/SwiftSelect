@@ -104,7 +104,7 @@ public struct ProcessMoveService {
         return ProcessMoveResult(sourceURL: asset.url, destinationURL: destinationURL)
     }
 
-    private static func gpsCoordinate(for asset: PhotoAsset) -> GPSCoordinate? {
+    static func gpsCoordinate(for asset: PhotoAsset) -> GPSCoordinate? {
         guard let latitude = asset.gpsLatitude, let longitude = asset.gpsLongitude else { return nil }
         return GPSCoordinate(latitude: latitude, longitude: longitude, altitude: asset.gpsAltitude)
     }
