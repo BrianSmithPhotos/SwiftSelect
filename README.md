@@ -173,6 +173,12 @@ background sync could race with `ProcessMoveService`'s own copy+verify), and the
 transfer is planned as a separate, not-yet-designed Mac-initiated pull rather than an iPad-side push.
 See `docs/ARCHITECTURE.md` "iPad file access & sidecar staging" for the full reasoning.
 
+**Open in myGreycard** (iPad, RAWs only) hands one frame and its `.xmp` sidecar to the myGreycard
+RAW editor through a shared App Group folder and a `mygreycard://` link (`HandoffService`). Both
+apps depend on that contract; it is documented on myGreycard's side in
+[docs/HANDOFF.md](https://github.com/BrianSmithPhotos/greycard-ipad/blob/main/docs/HANDOFF.md),
+so a change here must match it. See also `docs/SPEC.md` "Open in myGreycard".
+
 `Timeline.json` GPS suggestion (step 6) and reverse geocoding (step 7) are also built and
 user-verified: a Settings sheet locates `Timeline.json` in the Google Drive Files provider once
 (persisted as a security-scoped bookmark and re-imported silently on later launches), GPS-less photos
