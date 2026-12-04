@@ -327,9 +327,14 @@ public enum CameraLookParsing {
     /// strength step moves them by 10% or more (Blue str3 takes the blue weight from 0.12 to 0.76).
     /// The camera also leaves a stale strength behind when the filter is set to None, which is why
     /// the strength alone can't be trusted as the "is a filter applied" signal either.
+    ///
+    /// Filter and tint are read only on a Monochrome Profile frame. The camera writes them onto
+    /// colour frames too: Art Bracketing a custom mode whose Monochrome Profile 4 has a blue filter
+    /// stamped that filter on its Colour Profile 2 and 3 frames (L1097088/89), which are full colour.
     private static func monochrome(_ metadata: [String: Any], into look: inout CameraLook) {
+        let isMonochromeProfile = look.mode.contains("Monochrome")
         let profile = fields(metadata, "Olympus:MonochromeProfileSettings")
-        if profile.count >= 4, profile[0] != "No Filter",
+        if isMonochromeProfile, profile.count >= 4, profile[0] != "No Filter",
             let filter = profile[0].components(separatedBy: " Filter").first, !filter.isEmpty,
             let strength = trailingInt(profile[3]), strength != 0
         {
@@ -345,7 +350,7 @@ public enum CameraLookParsing {
         }
 
         let tint = text(metadata, "Olympus:MonochromeColor")
-        if !tint.isEmpty, tint != "Normal", tint != "(none)" {
+        if isMonochromeProfile, !tint.isEmpty, tint != "Normal", tint != "(none)" {
             look.monochromeTint = tint.lowercased()
         }
     }

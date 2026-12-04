@@ -160,6 +160,24 @@ final class CameraLookRenderingTests: XCTestCase {
         XCTAssertEqual(mono.tint, "sepia")
     }
 
+    /// L1097088.JPG — Colour Profile 2 shot by Art Bracketing in a custom mode whose Monochrome
+    /// Profile 4 has a blue filter. The camera writes that profile's filter onto the colour frames
+    /// too, but the JPEG is full colour, so it must not outvote the hue spokes.
+    func testColourProfileIgnoresTheMonochromeProfilesFilter() {
+        let result = rendering([
+            "Olympus:PictureMode": "Color Profile 2; 2",
+            "Olympus:ColorProfileSettings":
+                "Min -5; Max 5; Yellow 1; Orange 2; Orange-red 0; Red 0; Magenta 0; Violet 0;"
+                + " Blue 0; Blue-cyan 3; Cyan 2; Green-cyan 0; Green 0; Yellow-green 0",
+            "Olympus:MonochromeProfileSettings": "Blue Filter; 0; 8; Strength 2; 0; 3",
+            "Olympus:MonochromeColor": "(none)",
+        ])
+
+        guard case .profileSpokes = result else {
+            return XCTFail("expected profile spokes, got \(String(describing: result))")
+        }
+    }
+
     /// Route 2: the Monotone picture mode, whose two tags use a *different numbering* for the same
     /// option lists. Merging them for display is safe precisely because the parser resolved each to
     /// a name first.
