@@ -99,6 +99,23 @@ final class CameraLookParsingTests: XCTestCase {
             "Color Profile 2 | Y+3 O+3 Or+3 R+1 M+3 V-1 B+2 Bc+1 C+4 Gc+1 Yg+2 | HL+3 SH-3")
     }
 
+    /// L1097092.JPG — Colour Profile 2 Art-Bracketed in a custom mode whose Monochrome Profile 4 has
+    /// Medium grain and a blue filter. Both leak onto the colour frame, and neither can be set on a
+    /// colour profile, so neither belongs in its look.
+    func testColorProfileIgnoresTheMonochromeProfilesGrainAndFilter() {
+        let metadata: [String: Any] = [
+            "Olympus:PictureMode": "Color Profile 2; 2",
+            "Olympus:ColorProfileSettings":
+                "Min -5; Max 5; Yellow 1; Orange 2; Orange-red 0; Red 0; Magenta 0; Violet 0; Blue 0; Blue-cyan 3; Cyan 2; Green-cyan 0; Green 0; Yellow-green 0",
+            "Olympus:MonochromeProfileSettings": "Blue Filter; 0; 8; Strength 2; 0; 3",
+            "Olympus:MonochromeColor": "(none)",
+            "Olympus:FilmGrainEffect": "Medium",
+        ]
+
+        XCTAssertEqual(
+            CameraLookParsing.look(from: metadata), "Color Profile 2 | Y+1 O+2 Bc+3 C+2")
+    }
+
     func testColorProfileWithEveryHueAtZeroDropsTheSegment() {
         let metadata: [String: Any] = [
             "Olympus:PictureMode": "Color Profile 1; 2",

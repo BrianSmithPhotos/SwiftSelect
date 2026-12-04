@@ -342,8 +342,10 @@ public enum CameraLookParsing {
                 name: filter.lowercased(), strength: strength)
         }
 
+        // Grain leaks onto bracketed colour frames the same way (L1097092 reads Medium), and a
+        // colour profile has no grain setting, so it is dropped there.
         let grain = text(metadata, "Olympus:FilmGrainEffect")
-        if !grain.isEmpty, grain != "Off" { look.grain = grain }
+        if !look.mode.contains("Color Profile"), !grain.isEmpty, grain != "Off" { look.grain = grain }
 
         if let shading = trailingInt(text(metadata, "Olympus:MonochromeVignetting")), shading != 0 {
             look.shading = shading
