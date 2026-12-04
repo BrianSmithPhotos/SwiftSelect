@@ -259,6 +259,81 @@ final class CaptureGroupingServiceTests: XCTestCase {
         XCTAssertEqual(sets.count, 1)
         XCTAssertEqual(sets[0].members.count, 4)
     }
+
+    // MARK: - Bracket followers
+
+    /// Shape of L1097115-L1097119: a Natural base frame with its RAW, then four JPEG-only profile
+    /// frames in the same second. Only the frames after the base are followers.
+    func testFramesAfterARenderingBracketsBaseAreFollowers() {
+        let names = ["L5.jpg", "L5.orf", "L6.jpg", "L7.jpg", "L8.jpg", "L9.jpg"]
+        let frames = names.map { asset($0, capturedAt: base) }
+        var signals: [URL: CaptureSignals] = [:]
+        for frame in frames {
+            signals[frame.url] = CaptureSignals(renderSignature: frame.url.deletingPathExtension().lastPathComponent)
+        }
+
+        let members = service.group(frames, signals: signals).flatMap(\.members)
+
+        let followers = members.filter(\.isBracketFollower).map { $0.url.lastPathComponent }
+        XCTAssertEqual(followers.sorted(), ["L6.jpg", "L7.jpg", "L8.jpg", "L9.jpg"])
+    }
+
+    /// A burst renders every frame the same way, so each frame's recorded curve is its own.
+    func testBurstFramesAreNotFollowers() {
+        let frames = (1...3).map { asset("B\($0).jpg", capturedAt: base) }
+        var signals: [URL: CaptureSignals] = [:]
+        for (index, frame) in frames.enumerated() {
+            signals[frame.url] = CaptureSignals(shotNumber: index + 1, renderSignature: "same")
+        }
+
+        let members = service.group(frames, signals: signals).flatMap(\.members)
+
+        XCTAssertEqual(members.count, 3)
+        XCTAssertFalse(members.contains(where: \.isBracketFollower))
+    }
+
+    /// Frames held together by the gap alone, with no render known, are not proven to be a bracket.
+    func testGapGroupedFramesWithoutRendersAreNotFollowers() {
+        let frames = (1...2).map { asset("G\($0).jpg", capturedAt: base) }
+
+        let members = service.group(frames).flatMap(\.members)
+
+        XCTAssertEqual(members.count, 2)
+        XCTAssertFalse(members.contains(where: \.isBracketFollower))
+    }
+
+    /// L1097095 recorded the base frame's +2 +2 +3 curve; a follower keeps the rest of its look.
+    func testFollowerDropsOnlyTheRecordedToneCurve() {
+        var look = CameraLook()
+        look.mode = "Color Profile 2"
+        look.toneLevels = [CameraLook.Slider(code: "H", value: 2), CameraLook.Slider(code: "S", value: 2)]
+        var follower = asset("F.jpg", capturedAt: base)
+        follower.isBracketFollower = true
+        var baseFrame = asset("B.jpg", capturedAt: base)
+
+        follower.applyCameraLook(look)
+        baseFrame.applyCameraLook(look)
+
+        XCTAssertEqual(follower.cameraLook?.mode, "Color Profile 2")
+        XCTAssertEqual(follower.cameraLook?.toneLevels.count, 0)
+        XCTAssertEqual(baseFrame.cameraLook?.toneLevels.count, 2)
+        XCTAssertEqual(follower.cameraLook?.toneCurveUnrecorded, true)
+    }
+
+    /// L1097095: contrast -2 is its own, but a curve from contrast alone is not the one it was
+    /// rendered with, so a follower draws none.
+    func testFollowerDrawsNoCurveEvenWithContrast() {
+        var look = CameraLook()
+        look.contrast = -2
+        XCTAssertNotNil(CameraLookToneComposite.curve(for: look))
+        var follower = asset("F.jpg", capturedAt: base)
+        follower.isBracketFollower = true
+
+        follower.applyCameraLook(look)
+
+        XCTAssertNil(CameraLookToneComposite.curve(for: follower.cameraLook!))
+    }
+
     // MARK: - Videos
 
     /// None of the six checks can speak for a clip, so it is never folded in with the stills around

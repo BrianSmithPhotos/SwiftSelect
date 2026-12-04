@@ -56,6 +56,25 @@ public struct PhotoAsset: Identifiable, Hashable {
     /// there is nothing to report, so a caller can skip the write rather than stamp a blank field.
     public var cameraLookSummary: String { cameraLook?.summary ?? "" }
 
+    /// A frame after the first in a rendering bracket (Art Bracketing through colour/monochrome
+    /// profiles or art filters), set by `CaptureGroupingService`. The OM-3 renders such a frame
+    /// with its own profile's tone curve but records the bracket's *base* frame's curve in its maker
+    /// notes, so a follower's recorded curve is never its own. Proven on L1097110-L1097119: the
+    /// same profile renders the same pixels whichever base it was bracketed from, while the
+    /// recorded curve changes with the base.
+    public var isBracketFollower = false
+
+    /// Stores a freshly parsed look. On a bracket follower the recorded tone dials are dropped and
+    /// the curve marked unrecorded, since the file only holds the base frame's curve.
+    public mutating func applyCameraLook(_ look: CameraLook?) {
+        var look = look
+        if isBracketFollower {
+            look?.toneLevels = []
+            look?.toneCurveUnrecorded = true
+        }
+        cameraLook = look
+    }
+
     public var gpsLatitude: Double?
     public var gpsLongitude: Double?
     public var gpsAltitude: Double?

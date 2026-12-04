@@ -29,11 +29,12 @@ public enum CameraLookToneComposite {
     /// The rendered curve, as an output level for each input level 0...255, or nil when there is
     /// nothing honest to draw.
     ///
-    /// Nil covers two cases: a look that dialled nothing, and Gradation Auto, where the camera chose
-    /// a curve per frame and recorded no trace of which one. Drawing the tone dials alone under Auto
-    /// would show a curve the frame was not rendered with.
+    /// Nil covers three cases: a look that dialled nothing; Gradation Auto, where the camera chose
+    /// a curve per frame and recorded no trace of which one; and an Art Bracket follower, whose file
+    /// holds another frame's curve. Drawing the rest alone in either of the last two would show a
+    /// curve the frame was not rendered with.
     public static func curve(for look: CameraLook) -> [Double]? {
-        if look.gradationIsAuto { return nil }
+        if look.gradationIsAuto || look.toneCurveUnrecorded { return nil }
 
         let dials = look.toneLevels.filter { $0.value != 0 }
         var contrast: [Double]?

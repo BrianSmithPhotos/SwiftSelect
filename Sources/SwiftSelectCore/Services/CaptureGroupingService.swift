@@ -115,13 +115,13 @@ public struct CaptureGroupingService {
                 runLength: run.count)
             previous = frame
             if boundary {
-                sets.append(CaptureSet(members: run.flatMap(\.members)))
+                sets.append(Self.captureSet(from: run))
                 run = [frame]
             } else {
                 run.append(frame)
             }
         }
-        sets.append(CaptureSet(members: run.flatMap(\.members)))
+        sets.append(Self.captureSet(from: run))
         return sets
     }
 
@@ -181,6 +181,21 @@ public struct CaptureGroupingService {
         let time: Date
         var members: [PhotoAsset]
         var signals: CaptureSignals
+    }
+
+    /// Closes a run into a set, marking every frame after the first as a bracket follower when the
+    /// run is a rendering bracket: every frame's render known, and not all the same. A burst renders
+    /// each frame alike, and a gap-only group has no renders, so neither is touched.
+    private static func captureSet(from run: [Frame]) -> CaptureSet {
+        let renders = run.map(\.signals.renderSignature)
+        let isRenderingBracket = run.count > 1 && !renders.contains(nil) && Set(renders).count > 1
+        guard isRenderingBracket else { return CaptureSet(members: run.flatMap(\.members)) }
+        let followers = run.dropFirst().flatMap(\.members).map { member -> PhotoAsset in
+            var member = member
+            member.isBracketFollower = true
+            return member
+        }
+        return CaptureSet(members: run[0].members + followers)
     }
 
     private static func frames(from assets: [PhotoAsset], signals: [URL: CaptureSignals]) -> [Frame] {

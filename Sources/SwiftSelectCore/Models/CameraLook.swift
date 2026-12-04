@@ -138,6 +138,10 @@ public struct CameraLook: Hashable {
     public var gradationIsAuto: Bool = false
 
     public var toneLevels: [Slider] = []
+    /// The frame was rendered with a tone curve its file does not record: an Art Bracket follower,
+    /// whose maker notes hold the base frame's curve (see `PhotoAsset.isBracketFollower`). Its
+    /// contrast is its own, but a curve drawn from contrast alone would still not be the one used.
+    public var toneCurveUnrecorded: Bool = false
 
     /// Both axes zero is a default, so an unshifted frame holds `nil` rather than a zeroed shift.
     public var whiteBalanceShift: WhiteBalanceShift?

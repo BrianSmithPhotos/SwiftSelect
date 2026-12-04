@@ -170,6 +170,7 @@ struct CameraLookStripView: View {
             if let gradation = look.gradation { rows.append(("Gradation", gradation)) }
         }
         if look.gradationIsAuto { rows.append(("Gradation", "auto-override")) }
+        if look.toneCurveUnrecorded { rows.append(("Tone curve", "not recorded")) }
         if let effect = look.pictureModeEffect { rows.append(("Effect", effect)) }
         return rows
     }
