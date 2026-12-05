@@ -177,8 +177,9 @@ deterministically, and copy files into local storage.
     dialled in against the whole wheel. Values interpolate in angle between the measured spoke
     centres rather than stepping twelve ways, since those centres are unevenly spaced.
   - The **tone curve** is the composite the frame was actually rendered with, drawn against the
-    identity diagonal, with the values that produced it revealed on hover rather than printed over
-    it. Contrast is folded in, and suppressed entirely when Gradation is not Normal, because the
+    identity diagonal, with the values that produced it (Highlights, Midtones, Shadows, Contrast,
+    zeros included) listed beneath it and on hover, because the shape alone does not say how it was
+    reached. Contrast is folded in, and suppressed entirely when Gradation is not Normal, because the
     camera ignores it there. Gradation Auto draws nothing at all — it is scene-adaptive, so there is
     no curve to show. Every level plotted is measured; see "Ideas, not started" for the composition
     rules and `scripts/README.md` for the provenance.
@@ -311,6 +312,10 @@ deterministically, and copy files into local storage.
     convention to misread. Keep Warm Color is `Olympus:WhiteBalance2` (0x0500) and renders as
     `wb warm off`; it is legible only under Auto WB, because on a preset or Custom WB frame that tag
     carries the WB mode instead, so anything else is reported as nothing rather than as a default.
+    A Custom WB frame also carries its dialled Kelvin (`Olympus:WhiteBalanceTemperature`), rendered
+    ahead of the shift as `wb 5800K A+3 G+3`. Auto records no Kelvin and a preset's is its own
+    fixed value, so neither is reported. The look strip shows the same three settings in its own
+    White Balance group.
     Unlike the look settings this is recorded for documentation, not recovery: the shift survives
     into the raw as-shot neutral and a RAW processor already applies it (measured through
     `CIRAWFilter` — blue-amber moves `neutralTemperature`, magenta-green moves `neutralTint`, both

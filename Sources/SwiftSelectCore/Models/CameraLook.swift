@@ -94,6 +94,18 @@ public struct CameraLook: Hashable {
             self.blueAmber = blueAmber
             self.magentaGreen = magentaGreen
         }
+
+        /// `A+4 G+2`: the letter names the direction dialled toward, exactly as the camera shows it,
+        /// so the text carries no sign convention for a reader to get wrong. An axis at zero is a
+        /// default and drops out, leaving a single-axis shift as just `B+4`.
+        public var text: String {
+            [
+                CameraLook.axis(blueAmber, negative: "B", positive: "A"),
+                CameraLook.axis(magentaGreen, negative: "M", positive: "G"),
+            ]
+            .compactMap { $0 }
+            .joined(separator: " ")
+        }
     }
 
     /// A reading that is only a name and an already-rendered value. The Lumix settings arrive this
@@ -145,6 +157,9 @@ public struct CameraLook: Hashable {
 
     /// Both axes zero is a default, so an unshifted frame holds `nil` rather than a zeroed shift.
     public var whiteBalanceShift: WhiteBalanceShift?
+    /// The Kelvin dialled for Custom WB, the only mode where the temperature is a choice of the
+    /// photographer's: Auto records the text "Auto", and a preset repeats its own fixed value.
+    public var customWhiteBalanceKelvin: Int?
     /// Keep Warm Color is on by default, so only the off reading is ever held — and only when the
     /// frame is Auto WB, where the setting is legible at all. See `CameraLookParsing.whiteBalance`.
     public var keepWarmColorOff: Bool = false
@@ -197,7 +212,9 @@ public struct CameraLook: Hashable {
 
         if !toneLevels.isEmpty { segments.append(Self.joined(toneLevels)) }
 
-        if let whiteBalanceShift { segments.append(Self.rendered(whiteBalanceShift)) }
+        if customWhiteBalanceKelvin != nil || whiteBalanceShift != nil {
+            segments.append(Self.renderedWhiteBalance(customWhiteBalanceKelvin, whiteBalanceShift))
+        }
         if keepWarmColorOff { segments.append("wb warm off") }
 
         for reading in readings { segments.append("\(reading.name.lowercased()) \(reading.value)") }
@@ -213,18 +230,13 @@ public struct CameraLook: Hashable {
     /// True when the mode was named but nothing non-default was dialled in.
     public var isModeOnly: Bool { segments.isEmpty }
 
-    /// `wb A+4 G+2` — the letter names the direction dialled toward, exactly as the camera shows it,
-    /// so the rendered string carries no sign convention for a reader to get wrong. An axis at zero
-    /// is a default and drops out, leaving a single-axis shift as just `wb B+4`.
-    private static func rendered(_ shift: WhiteBalanceShift) -> String {
-        let axes = [
-            axis(shift.blueAmber, negative: "B", positive: "A"),
-            axis(shift.magentaGreen, negative: "M", positive: "G"),
-        ]
-        return (["wb"] + axes.compactMap { $0 }).joined(separator: " ")
+    /// `wb 5800K A+4 G+2`: the Kelvin, when one was dialled, then the shift.
+    private static func renderedWhiteBalance(_ kelvin: Int?, _ shift: WhiteBalanceShift?) -> String {
+        let parts = [kelvin.map { "\($0)K" }, shift?.text]
+        return (["wb"] + parts.compactMap { $0 }).joined(separator: " ")
     }
 
-    private static func axis(_ value: Int, negative: String, positive: String) -> String? {
+    fileprivate static func axis(_ value: Int, negative: String, positive: String) -> String? {
         guard value != 0 else { return nil }
         return "\(value < 0 ? negative : positive)+\(abs(value))"
     }

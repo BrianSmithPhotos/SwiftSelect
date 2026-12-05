@@ -437,6 +437,10 @@ public enum CameraLookParsing {
                 blueAmber: shift[0], magentaGreen: shift[1])
         }
 
+        if text(metadata, "Olympus:WhiteBalance2").hasPrefix("Custom WB") {
+            look.customWhiteBalanceKelvin = Int(text(metadata, "Olympus:WhiteBalanceTemperature"))
+        }
+
         if text(metadata, "Olympus:WhiteBalance2") == "Auto (Keep Warm Color Off)" {
             look.keepWarmColorOff = true
         }

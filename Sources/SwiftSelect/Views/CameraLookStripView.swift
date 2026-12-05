@@ -114,9 +114,10 @@ struct CameraLookStripView: View {
         let tonal = tonalRows(look, hasCurve: curve != nil)
         let sliders = sliderRows(look, hasCurve: curve != nil)
         let finish = finishRows(look)
+        let whiteBalance = whiteBalanceRows(look)
 
         if let curve {
-            group("Tone", tonal) {
+            group("Tone", curveValues(look) + tonal) {
                 CameraLookCurveView(curve: curve, values: curveValues(look))
             }
         } else if !tonal.isEmpty {
@@ -124,6 +125,7 @@ struct CameraLookStripView: View {
         }
         if !sliders.isEmpty { group("Sliders", sliders) }
         if !finish.isEmpty { group("Finish", finish) }
+        if !whiteBalance.isEmpty { group("White Balance", whiteBalance) }
         if !look.readings.isEmpty { group("Settings", look.readings.map { ($0.name, $0.value) }) }
     }
 
@@ -160,9 +162,9 @@ struct CameraLookStripView: View {
         }
     }
 
-    /// The tonal readings the curve cannot carry. With a curve drawn that is only what it does not
-    /// express — the dialled values move onto the curve itself, revealed on hover (docs/SPEC.md
-    /// group 3: "the curve is the result; the values are what you dial").
+    /// The tonal readings the curve cannot carry. With a curve drawn, the dialled values are listed
+    /// under it by `curveValues` instead (and on hover): the curve shows the result, but not how it
+    /// was reached (docs/SPEC.md group 3: "the curve is the result; the values are what you dial").
     private func tonalRows(_ look: CameraLook, hasCurve: Bool) -> [(String, String)] {
         var rows: [(String, String)] = []
         if !hasCurve {
@@ -176,9 +178,9 @@ struct CameraLookStripView: View {
     }
 
     /// Contrast is missing here whenever the curve carries it: it was measured as a stage of the
-    /// tone rendering, not a slider alongside it, so it moved into group 3 (docs/SPEC.md). It comes
-    /// back only when the camera ignored it, where the point is that the number in the file is not
-    /// what the photograph got.
+    /// tone rendering, not a slider alongside it, so it is listed under the curve in group 3
+    /// (docs/SPEC.md). It comes back here only when the camera ignored it, where the point is that
+    /// the number in the file is not what the photograph got.
     private func sliderRows(_ look: CameraLook, hasCurve: Bool) -> [(String, String)] {
         var rows: [(String, String)] = []
         if let contrast = look.contrast {
@@ -226,6 +228,16 @@ struct CameraLookStripView: View {
         // is on and "Soft Focus on" says nothing "Soft Focus" does not. `group` draws a valueless row
         // as the statement it is rather than as a label waiting for a number.
         for case .effect(let name) in look.artEffects { rows.append((name, "")) }
+        return rows
+    }
+
+    /// Only what was dialled, like every other group: a Custom Kelvin, the shift, and Keep Warm
+    /// Color when it is off. Auto and the presets name no setting of the photographer's own.
+    private func whiteBalanceRows(_ look: CameraLook) -> [(String, String)] {
+        var rows: [(String, String)] = []
+        if let kelvin = look.customWhiteBalanceKelvin { rows.append(("Custom", "\(kelvin)K")) }
+        if let shift = look.whiteBalanceShift { rows.append(("Shift", shift.text)) }
+        if look.keepWarmColorOff { rows.append(("Keep Warm Color", "Off")) }
         return rows
     }
 

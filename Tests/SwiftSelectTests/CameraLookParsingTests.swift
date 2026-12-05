@@ -748,6 +748,56 @@ final class CameraLookParsingTests: XCTestCase {
         XCTAssertEqual(look.summary, "Natural | wb M+3")
     }
 
+    /// PA040395 (PEN): Custom WB 1 at 5800K with A+3 G+3. The Kelvin leads the shift it was dialled
+    /// with.
+    func testCustomWhiteBalanceKelvinRendersBesideTheShift() throws {
+        let metadata: [String: Any] = [
+            "Olympus:PictureMode": "Color Profile 1; 2",
+            "Olympus:WhiteBalance2": "Custom WB 1",
+            "Olympus:WhiteBalanceTemperature": 5800,
+            "Olympus:WhiteBalanceBracket": "3 3",
+        ]
+
+        let look = try XCTUnwrap(CameraLookParsing.parse(from: metadata))
+
+        XCTAssertEqual(look.customWhiteBalanceKelvin, 5800)
+        XCTAssertEqual(look.summary, "Color Profile 1 | wb 5800K A+3 G+3")
+    }
+
+    /// The strip's Shift row and the Instructions text share this, so they cannot disagree.
+    func testShiftTextNamesTheDirectionDialled() {
+        XCTAssertEqual(CameraLook.WhiteBalanceShift(blueAmber: 3, magentaGreen: 3).text, "A+3 G+3")
+        XCTAssertEqual(CameraLook.WhiteBalanceShift(blueAmber: -4, magentaGreen: 0).text, "B+4")
+    }
+
+    /// OM Recipe 9: Custom WB 1 at 6000K and no shift. The Kelvin is a setting in its own right.
+    func testCustomWhiteBalanceKelvinShowsWithoutAShift() throws {
+        let metadata: [String: Any] = [
+            "Olympus:PictureMode": "Natural; 2",
+            "Olympus:WhiteBalance2": "Custom WB 1",
+            "Olympus:WhiteBalanceTemperature": 6000,
+            "Olympus:WhiteBalanceBracket": "0 0",
+        ]
+
+        let look = try XCTUnwrap(CameraLookParsing.parse(from: metadata))
+
+        XCTAssertEqual(look.summary, "Natural | wb 6000K")
+    }
+
+    /// OM Recipe 20: a preset's temperature is the preset's, not a dialled Kelvin, so it is left out.
+    func testPresetWhiteBalanceTemperatureIsNotReported() throws {
+        let metadata: [String: Any] = [
+            "Olympus:PictureMode": "Color Profile 1; 2",
+            "Olympus:WhiteBalance2": "5300K (Fine Weather)",
+            "Olympus:WhiteBalanceTemperature": 5300,
+        ]
+
+        let look = try XCTUnwrap(CameraLookParsing.parse(from: metadata))
+
+        XCTAssertNil(look.customWhiteBalanceKelvin)
+        XCTAssertEqual(look.summary, "Color Profile 1")
+    }
+
     /// H1072870/H1072874: nothing dialled. A zeroed pair is the default state, so it must not turn
     /// an otherwise-silent Natural frame into an Instructions write.
     func testUnshiftedFrameReportsNothing() {
