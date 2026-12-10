@@ -4,6 +4,37 @@ import XCTest
 @testable import SwiftSelectCore
 
 final class EBirdCandidateFormattingTests: XCTestCase {
+    // MARK: - isTaxonomyStale
+
+    private let day: TimeInterval = 24 * 60 * 60
+    private let now = Date(timeIntervalSince1970: 2_000_000_000)
+
+    func testTaxonomyOlderThanRegionListIsStaleEvenWithinMaxAge() {
+        XCTAssertTrue(
+            EBirdCandidateFormatting.isTaxonomyStale(
+                taxonomyFetchedAt: now - 66 * day, regionListFetchedAt: now, maxAge: 90 * day, now: now))
+    }
+
+    func testTaxonomyNewerThanRegionListAndWithinMaxAgeIsFresh() {
+        XCTAssertFalse(
+            EBirdCandidateFormatting.isTaxonomyStale(
+                taxonomyFetchedAt: now - 1 * day, regionListFetchedAt: now - 2 * day, maxAge: 90 * day,
+                now: now))
+    }
+
+    func testTaxonomyPastMaxAgeIsStale() {
+        XCTAssertTrue(
+            EBirdCandidateFormatting.isTaxonomyStale(
+                taxonomyFetchedAt: now - 91 * day, regionListFetchedAt: now - 100 * day, maxAge: 90 * day,
+                now: now))
+    }
+
+    func testMissingTaxonomyIsStale() {
+        XCTAssertTrue(
+            EBirdCandidateFormatting.isTaxonomyStale(
+                taxonomyFetchedAt: nil, regionListFetchedAt: now, maxAge: 90 * day, now: now))
+    }
+
     // MARK: - matchRegion
 
     func testMatchRegionStripsCountySuffixCaseInsensitively() {
@@ -175,10 +206,10 @@ final class EBirdCandidateFormattingTests: XCTestCase {
             speciesCodes: ["grbher3", "categr", "grnher", "acowoo", "x00776"], taxonomy: heronTaxonomy)
     }
 
-    func testScientificNameMapLowercasesKeysAndExcludesNonSpecies() {
+    func testScientificNameMapKeepsEBirdCasingAndExcludesNonSpecies() {
         let map = Self.heronMap
-        XCTAssertEqual(map["great blue heron"], "Ardea herodias")
-        XCTAssertEqual(map["great egret"], "Ardea alba")
+        XCTAssertEqual(map["Great Blue Heron"], "Ardea herodias")
+        XCTAssertEqual(map["Great Egret"], "Ardea alba")
         XCTAssertNil(map["heron sp."])  // "spuh" category excluded
     }
 
@@ -313,5 +344,58 @@ final class EBirdCandidateFormattingTests: XCTestCase {
         XCTAssertNil(
             EBirdCandidateFormatting.regionalScientificName(
                 forSpecies: "   ", scientificNameByCommonName: Self.heronMap))
+    }
+
+    // MARK: - resolveSplitSpecies
+
+    private static let marinShorebirds = [
+        "Prairie Willet": "Tringa inornata",
+        "Greater Yellowlegs": "Tringa melanoleuca",
+        "Lesser Yellowlegs": "Tringa flavipes",
+    ]
+
+    func testResolveSplitSpeciesRenamesLumpedWilletToPrairieWillet() {
+        let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+            description: "A Willet (Tringa semipalmata) in non-breeding plumage stands on one leg.",
+            keywords: ["Willet", "Tringa semipalmata", "shorebird"],
+            scientificNameByCommonName: Self.marinShorebirds)
+
+        XCTAssertEqual(
+            resolved.description,
+            "A Prairie Willet (Tringa inornata) in non-breeding plumage stands on one leg.")
+        XCTAssertEqual(resolved.keywords, ["Prairie Willet", "Tringa inornata", "shorebird"])
+    }
+
+    func testResolveSplitSpeciesLeavesAmbiguousNameAlone() {
+        let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+            description: "A Yellowlegs (Tringa totanus) wades.", keywords: [],
+            scientificNameByCommonName: Self.marinShorebirds)
+
+        XCTAssertEqual(resolved.description, "A Yellowlegs (Tringa totanus) wades.")
+    }
+
+    func testResolveSplitSpeciesLeavesRegionalNameAlone() {
+        let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+            description: "A Greater Yellowlegs (Tringa totanus) wades.", keywords: [],
+            scientificNameByCommonName: Self.marinShorebirds)
+
+        XCTAssertEqual(resolved.description, "A Greater Yellowlegs (Tringa totanus) wades.")
+    }
+
+    func testResolveSplitSpeciesLeavesRegionalBinomialAlone() {
+        let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+            description: "A Willet (Tringa inornata) wades.", keywords: [],
+            scientificNameByCommonName: Self.marinShorebirds)
+
+        XCTAssertEqual(resolved.description, "A Willet (Tringa inornata) wades.")
+    }
+
+    func testResolveSplitSpeciesNeedsABinomial() {
+        let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+            description: "A Willet wades.", keywords: ["Willet"],
+            scientificNameByCommonName: Self.marinShorebirds)
+
+        XCTAssertEqual(resolved.description, "A Willet wades.")
+        XCTAssertEqual(resolved.keywords, ["Willet"])
     }
 }

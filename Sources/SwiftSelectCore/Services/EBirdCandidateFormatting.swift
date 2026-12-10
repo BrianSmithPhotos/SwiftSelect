@@ -20,6 +20,17 @@ public enum EBirdCandidateFormatting {
         return regions.first { normalize($0.name) == normalizedTarget }
     }
 
+    /// A taxonomy older than the region list it decodes is stale whatever its age: a list fetched
+    /// after an eBird revision uses the new codes, which the old taxonomy names wrongly or files as
+    /// a subspecies group (2026: `willet3` was "Willet (Western)", an issf, and is now Prairie
+    /// Willet, a species), so the split species drops out of the candidate list.
+    public static func isTaxonomyStale(
+        taxonomyFetchedAt: Date?, regionListFetchedAt: Date, maxAge: TimeInterval, now: Date = Date()
+    ) -> Bool {
+        guard let taxonomyFetchedAt else { return true }
+        return taxonomyFetchedAt < regionListFetchedAt || now.timeIntervalSince(taxonomyFetchedAt) >= maxAge
+    }
+
     private static func normalize(_ name: String) -> String {
         var lowercased = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for suffix in strippedSuffixes where lowercased.hasSuffix(suffix) {
@@ -61,7 +72,7 @@ public enum EBirdCandidateFormatting {
             .joined(separator: ", ")
     }
 
-    /// Lowercased common name -> scientific name, for the region's real species — the lookup table
+    /// Common name (eBird's casing) -> scientific name, for the region's real species — the lookup table
     /// used to attach a Latin binomial to whatever common name the model produced, deterministically,
     /// rather than relying on a small model to recall/format it (which it does unreliably).
     public static func scientificNameByCommonName(
@@ -70,7 +81,7 @@ public enum EBirdCandidateFormatting {
         let codeSet = Set(speciesCodes)
         var map: [String: String] = [:]
         for entry in taxonomy where codeSet.contains(entry.speciesCode) && entry.category == "species" {
-            map[entry.commonName.lowercased()] = entry.scientificName
+            map[entry.commonName] = entry.scientificName
         }
         return map
     }
@@ -89,9 +100,67 @@ public enum EBirdCandidateFormatting {
     public static func regionalScientificName(
         forSpecies species: String, scientificNameByCommonName: [String: String]
     ) -> String? {
-        let key = species.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let key = species.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !key.isEmpty else { return nil }
-        return scientificNameByCommonName[key]
+        return scientificNameByCommonName.first { $0.key.caseInsensitiveCompare(key) == .orderedSame }?.value
+    }
+
+    /// A model trained before an eBird split names the bird by its old, lumped species, ignoring
+    /// the candidate list: "Willet (Tringa semipalmata)" in Marin, which since 2026 holds only
+    /// Prairie Willet (Tringa inornata). When the description pairs a name with a binomial the
+    /// region doesn't have, and that name is the tail of exactly one regional species name, both
+    /// are rewritten to that species in the description and the keywords. The binomial is the
+    /// guard: it shows the model was naming a species, so a casual "a sandpiper" is never touched.
+    /// Run before `attachScientificNames`, which then finds the regional name already in place.
+    public static func resolveSplitSpecies(
+        description: String, keywords: [String], scientificNameByCommonName: [String: String]
+    ) -> (description: String, keywords: [String]) {
+        let regionalBinomials = Set(scientificNameByCommonName.values.map { $0.lowercased() })
+        let commonNames = Array(scientificNameByCommonName.keys)
+
+        for match in description.matches(of: #/\((?<binomial>[A-Z][a-z]+ [a-z-]+)\)/#) {
+            let oldBinomial = String(match.binomial)
+            guard !regionalBinomials.contains(oldBinomial.lowercased()),
+                let split = splitSpecies(namedBefore: match.range.lowerBound, in: description, commonNames: commonNames),
+                let newBinomial = scientificNameByCommonName[split.commonName]
+            else { continue }
+
+            // The binomial sits after the name, so replacing it first leaves the name's range valid.
+            var newDescription = description
+            newDescription.replaceSubrange(match.range, with: "(\(newBinomial))")
+            newDescription.replaceSubrange(split.phraseRange, with: split.commonName)
+
+            let oldName = String(description[split.phraseRange])
+            let newKeywords = keywords.map { keyword -> String in
+                if keyword.caseInsensitiveCompare(oldBinomial) == .orderedSame { return newBinomial }
+                if keyword.caseInsensitiveCompare(oldName) == .orderedSame { return split.commonName }
+                return keyword
+            }
+            return (newDescription, newKeywords)
+        }
+        return (description, keywords)
+    }
+
+    /// The single regional species whose name ends with the last one to three words before `end`,
+    /// trying the longest phrase first. Nil when the phrase already is a regional name (the model
+    /// named a local species, so this isn't a split) or when no length gives exactly one match.
+    private static func splitSpecies(
+        namedBefore end: String.Index, in text: String, commonNames: [String]
+    ) -> (phraseRange: Range<String.Index>, commonName: String)? {
+        let before = text[..<end]
+        let words = before.ranges(of: #/[A-Za-z'-]+/#)
+        guard let lastWord = words.last,
+            before[lastWord.upperBound...].allSatisfy(\.isWhitespace)
+        else { return nil }
+
+        for count in stride(from: min(3, words.count), through: 1, by: -1) {
+            let phraseRange = words[words.count - count].lowerBound..<lastWord.upperBound
+            let phrase = text[phraseRange].lowercased()
+            if commonNames.contains(where: { $0.lowercased() == phrase }) { return nil }
+            let matches = commonNames.filter { $0.lowercased().hasSuffix(" " + phrase) }
+            if matches.count == 1 { return (phraseRange, matches[0]) }
+        }
+        return nil
     }
 
     /// Attaches Latin binomials to whatever species the model actually identified, deterministically.

@@ -1375,13 +1375,15 @@ final class SourceBrowserViewModel {
             )
         }
 
-        guard let codes = await birdSpeciesCodes(forRegionCode: regionCode, cache: cache) else {
+        guard let regionList = await birdSpeciesCodes(forRegionCode: regionCode, cache: cache) else {
             Self.ebirdLogger.log(
                 "Bird candidates skipped: species-code fetch failed for region=\(regionCode, privacy: .public)"
             )
             return
         }
-        guard let taxonomy = await birdTaxonomyEntries(forSpeciesCodes: codes, cache: cache) else {
+        let codes = regionList.codes
+        guard let taxonomy = await birdTaxonomyEntries(
+            forSpeciesCodes: codes, regionListFetchedAt: regionList.fetchedAt, cache: cache) else {
             Self.ebirdLogger.log("Bird candidates skipped: taxonomy fetch failed")
             return
         }
@@ -1398,29 +1400,32 @@ final class SourceBrowserViewModel {
         birdScientificNamesByRepresentativeID[representativeID] =
             EBirdCandidateFormatting.scientificNameByCommonName(speciesCodes: codes, taxonomy: taxonomy)
         Self.ebirdLogger.log(
-            "Bird candidates: region=\(regionCode, privacy: .public) speciesCodes=\(codes.count, privacy: .public) matched=\(taxonomy.count, privacy: .public)"
+            "Bird candidates: region=\(regionCode, privacy: .public) for=\(representativeID.lastPathComponent, privacy: .public) speciesCodes=\(codes.count, privacy: .public) matched=\(taxonomy.count, privacy: .public)"
         )
     }
 
-    private func birdSpeciesCodes(forRegionCode regionCode: String, cache: EBirdCache) async -> [String]? {
+    private func birdSpeciesCodes(
+        forRegionCode regionCode: String, cache: EBirdCache
+    ) async -> (codes: [String], fetchedAt: Date)? {
         if let cached = try? await cache.cachedSpeciesCodes(regionCode: regionCode),
             Date().timeIntervalSince(cached.fetchedAt) < Self.birdRegionSpeciesMaxAge
         {
-            return cached.codes
+            return cached
         }
         guard let codes = try? await ebirdService.fetchSpeciesCodes(regionCode: regionCode) else {
             return nil
         }
         try? await cache.storeSpeciesCodes(codes, regionCode: regionCode)
-        return codes
+        return (codes, Date())
     }
 
     private func birdTaxonomyEntries(
-        forSpeciesCodes codes: [String], cache: EBirdCache
+        forSpeciesCodes codes: [String], regionListFetchedAt: Date, cache: EBirdCache
     ) async -> [EBirdTaxonEntry]? {
-        let taxonomyFetchedAt = try? await cache.taxonomyFetchedAt()
-        let isFresh = taxonomyFetchedAt.map { Date().timeIntervalSince($0) < Self.birdTaxonomyMaxAge } ?? false
-        if !isFresh, let taxonomy = try? await ebirdService.fetchTaxonomy() {
+        let isStale = EBirdCandidateFormatting.isTaxonomyStale(
+            taxonomyFetchedAt: try? await cache.taxonomyFetchedAt(), regionListFetchedAt: regionListFetchedAt,
+            maxAge: Self.birdTaxonomyMaxAge)
+        if isStale, let taxonomy = try? await ebirdService.fetchTaxonomy() {
             try? await cache.replaceTaxonomy(taxonomy)
         }
         return try? await cache.taxonomyEntries(forSpeciesCodes: codes)
@@ -1466,6 +1471,11 @@ final class SourceBrowserViewModel {
         var description = result.description
         var keywords = result.keywords
 
+        let hasCandidateList = representativeID.flatMap { birdScientificNamesByRepresentativeID[$0] } != nil
+        let enrichedFileName = representativeID?.lastPathComponent ?? "none"
+        Self.ebirdLogger.log(
+            "Bird enrichment: for=\(enrichedFileName, privacy: .public) candidateList=\(hasCandidateList, privacy: .public)"
+        )
         if let scientificNames = representativeID.flatMap({ birdScientificNamesByRepresentativeID[$0] }) {
             // Post-hoc-validate a guided provider's typed species guess against the photo's eBird
             // region: `foundation:` is sent no candidate list (it won't fit its context window), so
@@ -1478,8 +1488,15 @@ final class SourceBrowserViewModel {
                 EBirdCandidateFormatting.regionalScientificName(
                     forSpecies: result.species, scientificNameByCommonName: scientificNames) != nil
                 ? result.species : ""
+            // An old lumped name the model gave with its own binomial ("Willet (Tringa semipalmata)")
+            // becomes the region's split species first, so the lookup below finds it.
+            let resolved = EBirdCandidateFormatting.resolveSplitSpecies(
+                description: description, keywords: keywords, scientificNameByCommonName: scientificNames)
+            if resolved.description != description {
+                Self.ebirdLogger.log("Bird enrichment: renamed a lumped species to the region's split species")
+            }
             let enriched = EBirdCandidateFormatting.attachScientificNames(
-                description: description, keywords: keywords, trustedKeywords: trustedKeywords,
+                description: resolved.description, keywords: resolved.keywords, trustedKeywords: trustedKeywords,
                 species: validatedSpecies, scientificNameByCommonName: scientificNames)
             description = enriched.description
             keywords = enriched.keywords
