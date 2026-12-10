@@ -34,10 +34,10 @@ public struct AIModelSelection {
     /// Default preset list for the AI Model dropdown, in the user-specified order — the field stays
     /// freely editable for any model not in this list.
     public static let presets: [String] = [
+        "google:gemini-3.1-flash-lite",
         "ollama:qwen3.8:27b-mlx",
         "mlx:mlx-community/gemma-4-31b-it-8bit",
         "foundation:apple",
-        "google:gemini-3.1-flash-lite",
         "google:gemini-3.5-flash-lite",
         "openrouter:google/gemini-3.1-flash-lite-image",
         "openrouter:google/gemini-2.5-flash",

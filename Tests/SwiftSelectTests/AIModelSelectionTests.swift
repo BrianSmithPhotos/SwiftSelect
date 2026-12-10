@@ -53,6 +53,6 @@ final class AIModelSelectionTests: XCTestCase {
     }
 
     func testFirstPresetIsDefaultAIModelText() {
-        XCTAssertEqual(AIModelSelection.presets.first, "ollama:qwen3.8:27b-mlx")
+        XCTAssertEqual(AIModelSelection.presets.first, "google:gemini-3.1-flash-lite")
     }
 }
