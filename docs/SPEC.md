@@ -70,6 +70,14 @@ deterministically, and copy files into local storage.
        and two presses of an art bracket a second apart write the same sequence of renders twice,
        where only the repeat of the run's *first* render shows the seam. With a run of one this is
        also the plain case: two singles rendered identically in the same second are two presses.
+     A run held together this way (every render known, not all the same) marks every frame after
+     the first as a bracket follower (`PhotoAsset.isBracketFollower`). OM-3 firmware 1.1 records
+     the first frame's tone curve in every frame of an Art Bracket, though each is rendered with
+     its own (proven by JPEG luminance; reported to OM System 2026-12-03, and accepted and
+     escalated by them as of 2026-12-10), and no tag marks a frame's position. So a follower's
+     look drops the recorded curve: the strip draws none and says "not recorded", and
+     Instructions leaves it out. Import from the iPad does not group, so followers imported that
+     way still carry the first frame's curve.
   - The interval counter is Olympus CameraSettings **`0x0605`**, which exiftool has no name for and
     suppresses without `-u`. It reads `0 0` off the timer and `<constant> <index>` on it. It is the
     only signal a timelapse leaves: `DriveMode` is byte-identical between an interval frame and a
@@ -292,7 +300,10 @@ deterministically, and copy files into local storage.
     dialled is silent — Muted, Monotone, Underwater and i-Enhance are distinct renderings and are
     recorded even when untouched. B&W filter and tint can arrive by three mutually exclusive routes
     (monochrome profile, Monotone picture mode, art filter), each with its own tag and its own value
-    numbering, so they are never read through a shared table. The Partial Color filter's ring
+    numbering, so they are never read through a shared table. The same firmware leaks a Monochrome
+    Profile's filter and grain onto every Colour Profile frame after it in an Art Bracket, so the
+    monochrome filter and tint are read only on Monochrome Profile frames, and grain is dropped on
+    Colour Profile frames, which cannot set it. The Partial Color filter's ring
     position is reported as a colour name rather than the bare index exiftool gives, from a table
     measured by shooting a hue wheel at all eighteen stops: stop 0 is yellow and each stop steps
     20 degrees down in hue. Instructions is the
