@@ -86,4 +86,67 @@ final class MetadataEditParsingTests: XCTestCase {
 
         XCTAssertNil(gps)
     }
+
+    // MARK: - coordinatePair
+
+    func testCoordinatePairSplitsGoogleMapsCopy() {
+        let pair = MetadataEditParsing.coordinatePair("37.973444, -122.481740")
+
+        XCTAssertEqual(pair?.latitude, 37.973444)
+        XCTAssertEqual(pair?.longitude, -122.481740)
+    }
+
+    func testCoordinatePairToleratesSurroundingWhitespace() {
+        let pair = MetadataEditParsing.coordinatePair("  -33.8568,151.2153 \n")
+
+        XCTAssertEqual(pair?.latitude, -33.8568)
+        XCTAssertEqual(pair?.longitude, 151.2153)
+    }
+
+    /// The exact clipboard bytes from a Google Maps copy (2026-12-10): two newlines and an icon
+    /// glyph (private-use U+E52E) trail the coordinates.
+    func testCoordinatePairIgnoresGoogleMapsTrailingIconGlyph() {
+        let pair = MetadataEditParsing.coordinatePair("37.973444, -122.481740\n\n\u{E52E}\n")
+
+        XCTAssertEqual(pair?.latitude, 37.973444)
+        XCTAssertEqual(pair?.longitude, -122.481740)
+    }
+
+    /// The same copy if a single-line field turns the newlines into spaces.
+    func testCoordinatePairIgnoresIconGlyphOnTheSameLine() {
+        let pair = MetadataEditParsing.coordinatePair("37.973444, -122.481740  \u{E52E} ")
+
+        XCTAssertEqual(pair?.longitude, -122.481740)
+    }
+
+    func testCoordinatePairSingleNumberReturnsNil() {
+        XCTAssertNil(MetadataEditParsing.coordinatePair("37.973444"))
+    }
+
+    func testCoordinatePairNonNumericReturnsNil() {
+        XCTAssertNil(MetadataEditParsing.coordinatePair("San Rafael, CA"))
+    }
+
+    func testCoordinatePairThreeNumbersReturnsNil() {
+        XCTAssertNil(MetadataEditParsing.coordinatePair("1, 2, 3"))
+    }
+
+    // MARK: - gpsTextIsUnreadable
+
+    func testGPSTextBothBlankIsNotUnreadable() {
+        XCTAssertFalse(MetadataEditParsing.gpsTextIsUnreadable(latitudeText: " ", longitudeText: ""))
+    }
+
+    func testGPSTextValidPairIsNotUnreadable() {
+        XCTAssertFalse(MetadataEditParsing.gpsTextIsUnreadable(latitudeText: "37.9", longitudeText: "-122.4"))
+    }
+
+    func testGPSTextPastedPairLeftInLatitudeIsUnreadable() {
+        XCTAssertTrue(
+            MetadataEditParsing.gpsTextIsUnreadable(latitudeText: "37.9, -122.4", longitudeText: ""))
+    }
+
+    func testGPSTextOneFieldMissingIsUnreadable() {
+        XCTAssertTrue(MetadataEditParsing.gpsTextIsUnreadable(latitudeText: "37.9", longitudeText: ""))
+    }
 }

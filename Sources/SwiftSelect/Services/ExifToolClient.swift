@@ -366,6 +366,36 @@ struct ExifToolClient: MetadataWriter {
         let assignments = Self.writeArguments(
             title: nil, description: description, keywords: keywords, gps: gps, subjectDistance: nil,
             instructions: nil, identity: nil)
+        return await writeBatch(assignments: assignments, to: urls) { url in
+            try await write(title: nil, description: description, keywords: keywords, gps: gps, to: url)
+        }
+    }
+
+    /// Writes only the GPS tags to every file in `urls`, leaving description, keywords and
+    /// everything else as they are - for locating a selection of different subjects at once, where
+    /// the full write would copy the selected photo's description onto all of them.
+    func writeLocation(_ gps: GPSCoordinate, to urls: [URL]) async throws -> [URL: Result<Void, Error>] {
+        try MetadataWriteFieldRules.validate(gps: gps)
+        guard !urls.isEmpty else { return [:] }
+        let assignments = Self.gpsArguments(gps)
+        return await writeBatch(assignments: assignments, to: urls) { url in
+            do {
+                _ = try await runWrite(assignments: assignments, paths: [url.path],
+                                       timeoutSeconds: Self.singleFileTimeout)
+                cleanupBackup(for: url)
+            } catch {
+                removeTempFileLeftByTimeout(error, for: url)
+                restoreBackupIfPresent(for: url)
+                throw error
+            }
+        }
+    }
+
+    /// One exiftool call for all of `urls`; on any failure, restores every backup and retries each
+    /// file alone through `writeOne`, so one bad file doesn't cost the rest their write.
+    private func writeBatch(
+        assignments: [String], to urls: [URL], writeOne: (URL) async throws -> Void
+    ) async -> [URL: Result<Void, Error>] {
         do {
             _ = try await runWrite(assignments: assignments, paths: urls.map(\.path),
                                    timeoutSeconds: Self.batchTimeoutPerFile * Double(urls.count))
@@ -379,7 +409,7 @@ struct ExifToolClient: MetadataWriter {
             var results: [URL: Result<Void, Error>] = [:]
             for url in urls {
                 do {
-                    try await write(title: nil, description: description, keywords: keywords, gps: gps, to: url)
+                    try await writeOne(url)
                     results[url] = .success(())
                 } catch {
                     results[url] = .failure(error)
@@ -387,6 +417,26 @@ struct ExifToolClient: MetadataWriter {
             }
             return results
         }
+    }
+
+    /// The GPS tags alone - shared by the full write and `writeLocation`, which writes nothing else.
+    static func gpsArguments(_ gps: GPSCoordinate) -> [String] {
+        var arguments = [
+            "-GPSLatitude=\(gps.latitude)",
+            "-GPSLatitudeRef=\(gps.latitude >= 0 ? "N" : "S")",
+            "-GPSLongitude=\(gps.longitude)",
+            "-GPSLongitudeRef=\(gps.longitude >= 0 ? "E" : "W")",
+        ]
+        if let altitude = gps.altitude {
+            arguments.append("-GPSAltitude=\(altitude)")
+            // exiftool's default (non-numeric) write mode only recognizes GPSAltitudeRef's
+            // descriptive PrintConv strings as input — writing the raw byte value ("0"/"1")
+            // directly is silently coerced to 0 regardless of what's given (confirmed
+            // empirically against exiftool 13.55; the Python reference app writes the raw
+            // byte and appears to have the same latent bug).
+            arguments.append("-GPSAltitudeRef=\(altitude >= 0 ? "Above Sea Level" : "Below Sea Level")")
+        }
+        return arguments
     }
 
     /// Matches the reference app's per-file/per-file-in-batch timeouts (12s per file) — see
@@ -454,21 +504,7 @@ struct ExifToolClient: MetadataWriter {
             arguments.append("-XMP-dc:Subject=\(keyword)")
         }
 
-        if let gps {
-            arguments.append("-GPSLatitude=\(gps.latitude)")
-            arguments.append("-GPSLatitudeRef=\(gps.latitude >= 0 ? "N" : "S")")
-            arguments.append("-GPSLongitude=\(gps.longitude)")
-            arguments.append("-GPSLongitudeRef=\(gps.longitude >= 0 ? "E" : "W")")
-            if let altitude = gps.altitude {
-                arguments.append("-GPSAltitude=\(altitude)")
-                // exiftool's default (non-numeric) write mode only recognizes GPSAltitudeRef's
-                // descriptive PrintConv strings as input — writing the raw byte value ("0"/"1")
-                // directly is silently coerced to 0 regardless of what's given (confirmed
-                // empirically against exiftool 13.55; the Python reference app writes the raw
-                // byte and appears to have the same latent bug).
-                arguments.append("-GPSAltitudeRef=\(altitude >= 0 ? "Above Sea Level" : "Below Sea Level")")
-            }
-        }
+        if let gps { arguments += gpsArguments(gps) }
 
         // Standard EXIF/XMP home for focus distance (metres), so viewers that don't parse Olympus
         // MakerNotes still show it — the maker-note tag this app reads for display is where OM bodies

@@ -48,4 +48,31 @@ public enum MetadataEditParsing {
         else { return nil }
         return GPSCoordinate(latitude: latitude, longitude: longitude, altitude: altitude)
     }
+
+    /// Splits a "lat, long" pair as Google Maps copies it (`37.973444, -122.481740`) into its two
+    /// numbers, so it can be pasted into the Latitude field in one go. Nil unless the text is exactly
+    /// two comma-separated numbers - a single number is an ordinary latitude being typed.
+    ///
+    /// Google Maps' copy carries more than it shows: two newlines and its icon glyph, a private-use
+    /// character (U+E52E, seen on the clipboard 2026-12-10). So private-use characters are dropped
+    /// and only the first non-empty line is read.
+    public static func coordinatePair(_ text: String) -> (latitude: Double, longitude: Double)? {
+        let visible = String(String.UnicodeScalarView(
+            text.unicodeScalars.filter { $0.properties.generalCategory != .privateUse }))
+        guard let line = visible.split(whereSeparator: \.isNewline)
+            .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
+        else { return nil }
+        let parts = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        guard parts.count == 2, let latitude = Double(parts[0]), let longitude = Double(parts[1])
+        else { return nil }
+        return (latitude, longitude)
+    }
+
+    /// True when the lat/long fields hold something but `parseGPS` can't read it - the case where a
+    /// save would otherwise skip GPS without saying so. Both blank is "no GPS", not unreadable.
+    public static func gpsTextIsUnreadable(latitudeText: String, longitudeText: String) -> Bool {
+        let isBlank = latitudeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && longitudeText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !isBlank && parseGPS(latitudeText: latitudeText, longitudeText: longitudeText, altitude: nil) == nil
+    }
 }

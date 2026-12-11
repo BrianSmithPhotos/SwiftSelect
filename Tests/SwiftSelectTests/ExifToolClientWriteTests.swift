@@ -661,4 +661,25 @@ final class ExifToolClientWriteTests: XCTestCase {
         XCTAssertEqual(ExifToolClient.withoutEXIFDescription(assignments),
                        ["-m", "-IPTC:Caption-Abstract=a", "-XMP-dc:Description=a"])
     }
+
+    func testWriteLocationWritesGPSAndLeavesDescriptionAndKeywords() async throws {
+        let first = try makeTempFile()
+        let second = try makeTempFile()
+        let client = ExifToolClient()
+        try await client.write(title: nil, description: "heron", keywords: ["bird"], gps: nil, to: first)
+        try await client.write(title: nil, description: "boat", keywords: ["harbour"], gps: nil, to: second)
+
+        let results = try await client.writeLocation(
+            GPSCoordinate(latitude: 37.973444, longitude: -122.481740, altitude: 12), to: [first, second])
+
+        XCTAssertEqual(results.count, 2)
+        for (url, description, keyword) in [(first, "heron", "bird"), (second, "boat", "harbour")] {
+            let metadata = try await client.readMetadata(at: url)
+            XCTAssertEqual(metadata["IPTC:Caption-Abstract"] as? String, description)
+            XCTAssertEqual(metadata["IPTC:Keywords"] as? String, keyword)
+            XCTAssertEqual(metadata["GPS:GPSLatitudeRef"] as? String, "North")
+            XCTAssertEqual(metadata["GPS:GPSLongitudeRef"] as? String, "West")
+            XCTAssertEqual(metadata["GPS:GPSAltitudeRef"] as? String, "Above Sea Level")
+        }
+    }
 }

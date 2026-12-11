@@ -2306,19 +2306,120 @@ final class SourceBrowserViewModel {
     /// the background.
     @discardableResult
     private func performSave(scope: MetadataSaveScope) async -> MetadataSaveOutcome {
-        let targets: [PhotoAsset]
-        switch scope {
-        case .singleAsset(let asset): targets = [asset]
-        case .captureSet(let captureSet): targets = captureSet.members
-        case .manualSelection(let assets): targets = assets
-        }
-        return await writeMetadata(
+        guard !isSavingMetadata else { return .busy }
+        let gpsIsUnreadable = MetadataEditParsing.gpsTextIsUnreadable(
+            latitudeText: editableLatitudeText, longitudeText: editableLongitudeText)
+        let outcome = await writeMetadata(
             description: editableDescription,
             keywords: MetadataEditParsing.parseKeywords(editableKeywords),
-            gps: MetadataEditParsing.parseGPS(
-                latitudeText: editableLatitudeText, longitudeText: editableLongitudeText,
-                altitude: selectedAsset?.gpsAltitude),
-            to: targets)
+            gps: await gpsForSave(),
+            to: Self.targets(for: scope))
+        if gpsIsUnreadable, case .saved = outcome, let message = saveStatusMessage {
+            saveStatusMessage = message + " GPS not saved: couldn't read the coordinates."
+        }
+        return outcome
+    }
+
+    private static func targets(for scope: MetadataSaveScope) -> [PhotoAsset] {
+        switch scope {
+        case .singleAsset(let asset): [asset]
+        case .captureSet(let captureSet): captureSet.members
+        case .manualSelection(let assets): assets
+        }
+    }
+
+    /// Short on purpose: a save waits on this, and a missing altitude costs little. A lookup that
+    /// runs out of time just saves without one - no alert, no refused save.
+    private static let saveAltitudeTimeoutSeconds: Double = 3
+
+    /// The edit buffer's coordinates with an altitude attached. Saves used to write only an altitude
+    /// someone had already fetched (Timeline suggestion or the refresh button), so typed
+    /// coordinates went out without one. The selected photo's own altitude is reused only while
+    /// the coordinates still match its own; anything else is looked up (cache first).
+    private func gpsForSave() async -> GPSCoordinate? {
+        guard var gps = MetadataEditParsing.parseGPS(
+            latitudeText: editableLatitudeText, longitudeText: editableLongitudeText, altitude: nil)
+        else { return nil }
+        if let asset = selectedAsset, asset.gpsLatitude == gps.latitude,
+            asset.gpsLongitude == gps.longitude, let altitude = asset.gpsAltitude
+        {
+            gps.altitude = altitude
+        } else {
+            gps.altitude = await elevation(
+                latitude: gps.latitude, longitude: gps.longitude,
+                timeoutSeconds: Self.saveAltitudeTimeoutSeconds)
+        }
+        return gps
+    }
+
+    /// `elevation(latitude:longitude:)` raced against a timer; whichever finishes first wins and
+    /// the other is cancelled. A cancelled lookup returns nil, so a timeout is just "no altitude".
+    private func elevation(latitude: Double, longitude: Double, timeoutSeconds: Double) async -> Double? {
+        await withTaskGroup(of: Double?.self) { group in
+            group.addTask { await self.elevation(latitude: latitude, longitude: longitude) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(timeoutSeconds))
+                return nil
+            }
+            defer { group.cancelAll() }
+            return await group.next() ?? nil
+        }
+    }
+
+    /// Splits a "lat, long" pair pasted into either GPS field across both, as Google Maps copies it.
+    func splitPastedCoordinates() {
+        guard let pair = MetadataEditParsing.coordinatePair(editableLatitudeText)
+            ?? MetadataEditParsing.coordinatePair(editableLongitudeText)
+        else { return }
+        editableLatitudeText = String(pair.latitude)
+        editableLongitudeText = String(pair.longitude)
+    }
+
+    /// Writes only the GPS tags to `scope`, leaving each file's description and keywords alone -
+    /// for a selection of different subjects shot in one place, where `saveMetadata` would copy the
+    /// selected photo's description onto every one of them.
+    func saveLocation(scope: MetadataSaveScope) {
+        Task { await performLocationSave(scope: scope) }
+    }
+
+    private func performLocationSave(scope: MetadataSaveScope) async {
+        guard !isSavingMetadata else { return }
+        guard let gps = await gpsForSave() else {
+            saveStatusMessage = "Location not saved: couldn't read the coordinates."
+            return
+        }
+        let targets = MetadataWriteFieldRules.writableTargets(Self.targets(for: scope))
+        // Re-checked: another save may have started during the altitude lookup.
+        guard !isSavingMetadata else { return }
+        guard !targets.isEmpty else {
+            saveStatusMessage = "Nothing to save - this app writes no location into clips."
+            return
+        }
+
+        isSavingMetadata = true
+        saveStatusMessage = "Saving location…"
+        defer { isSavingMetadata = false }
+        do {
+            let results = try await exifTool.writeLocation(gps, to: targets.map(\.url))
+            var failureCount = 0
+            for target in targets {
+                switch results[target.url] {
+                case .success:
+                    updateAsset(target.id) { $0.applyLocation(gps) }
+                case .failure(let error):
+                    failureCount += 1
+                    Self.saveLog.error(
+                        "Location save failed for \(target.url.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                case nil:
+                    failureCount += 1
+                }
+            }
+            saveStatusMessage = failureCount == 0
+                ? "Saved location to \(targets.count) file(s)."
+                : "Saved location to \(targets.count - failureCount)/\(targets.count) file(s); \(failureCount) failed."
+        } catch {
+            saveStatusMessage = "Location save failed: \(error.localizedDescription)"
+        }
     }
 
     /// The write itself, on values passed in rather than read off the edit buffer — which is what
@@ -2380,10 +2481,7 @@ final class SourceBrowserViewModel {
                         updateAsset(entry.id) { asset in
                             asset.descriptionText = key.description
                             asset.keywords = key.keywords
-                            if let gps {
-                                asset.gpsLatitude = gps.latitude
-                                asset.gpsLongitude = gps.longitude
-                            }
+                            if let gps { asset.applyLocation(gps) }
                         }
                     case .failure(let error):
                         failureCount += 1
@@ -2436,4 +2534,14 @@ final class SourceBrowserViewModel {
 private struct AutoMetadataGroupKey: Hashable {
     var description: String
     var keywords: [String]
+}
+
+private extension PhotoAsset {
+    /// Mirrors a successful GPS write in memory. Altitude only when the write carried one: exiftool
+    /// leaves the tag on disk untouched otherwise.
+    mutating func applyLocation(_ gps: GPSCoordinate) {
+        gpsLatitude = gps.latitude
+        gpsLongitude = gps.longitude
+        if let altitude = gps.altitude { gpsAltitude = altitude }
+    }
 }

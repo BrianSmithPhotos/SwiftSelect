@@ -124,6 +124,8 @@ struct MetadataPanelView: View {
                         TextField("Latitude", text: $viewModel.editableLatitudeText)
                         TextField("Longitude", text: $viewModel.editableLongitudeText)
                     }
+                    .onChange(of: viewModel.editableLatitudeText) { viewModel.splitPastedCoordinates() }
+                    .onChange(of: viewModel.editableLongitudeText) { viewModel.splitPastedCoordinates() }
                     LabeledContent("Altitude") {
                         HStack {
                             Text(asset.gpsAltitude.map { String(format: "%.0f m", $0) } ?? "—")
@@ -259,6 +261,30 @@ struct MetadataPanelView: View {
                     let assets = viewModel.manualSelectionAssets
                     guard !assets.isEmpty else { return }
                     viewModel.saveMetadata(scope: .manualSelection(assets))
+                }
+                .disabled(!viewModel.hasCurrentSelection || saveIsBlocked)
+            }
+
+            // GPS only: description and keywords on each file are left as they are.
+            HStack(spacing: 6) {
+                Text("Location only:")
+                    .foregroundStyle(.secondary)
+                Button("This File") {
+                    guard let asset = viewModel.selectedAsset else { return }
+                    viewModel.saveLocation(scope: .singleAsset(asset))
+                }
+                .disabled(viewModel.selectedAsset == nil || saveIsBlocked)
+
+                Button("Capture Set") {
+                    guard let captureSet = viewModel.selectedCaptureSet else { return }
+                    viewModel.saveLocation(scope: .captureSet(captureSet))
+                }
+                .disabled(viewModel.selectedCaptureSet == nil || saveIsBlocked)
+
+                Button("Selection") {
+                    let assets = viewModel.manualSelectionAssets
+                    guard !assets.isEmpty else { return }
+                    viewModel.saveLocation(scope: .manualSelection(assets))
                 }
                 .disabled(!viewModel.hasCurrentSelection || saveIsBlocked)
             }
