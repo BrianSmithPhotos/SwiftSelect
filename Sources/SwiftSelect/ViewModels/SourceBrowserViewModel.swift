@@ -2345,25 +2345,12 @@ final class SourceBrowserViewModel {
         {
             gps.altitude = altitude
         } else {
-            gps.altitude = await elevation(
-                latitude: gps.latitude, longitude: gps.longitude,
-                timeoutSeconds: Self.saveAltitudeTimeoutSeconds)
+            let (latitude, longitude) = (gps.latitude, gps.longitude)
+            gps.altitude = await Deadline.value(within: Self.saveAltitudeTimeoutSeconds) {
+                await self.elevation(latitude: latitude, longitude: longitude)
+            }
         }
         return gps
-    }
-
-    /// `elevation(latitude:longitude:)` raced against a timer; whichever finishes first wins and
-    /// the other is cancelled. A cancelled lookup returns nil, so a timeout is just "no altitude".
-    private func elevation(latitude: Double, longitude: Double, timeoutSeconds: Double) async -> Double? {
-        await withTaskGroup(of: Double?.self) { group in
-            group.addTask { await self.elevation(latitude: latitude, longitude: longitude) }
-            group.addTask {
-                try? await Task.sleep(for: .seconds(timeoutSeconds))
-                return nil
-            }
-            defer { group.cancelAll() }
-            return await group.next() ?? nil
-        }
     }
 
     /// Splits a "lat, long" pair pasted into either GPS field across both, as Google Maps copies it.

@@ -62,10 +62,27 @@ public enum MetadataEditParsing {
         guard let line = visible.split(whereSeparator: \.isNewline)
             .first(where: { !$0.trimmingCharacters(in: .whitespaces).isEmpty })
         else { return nil }
-        let parts = line.split(separator: ",").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-        guard parts.count == 2, let latitude = Double(parts[0]), let longitude = Double(parts[1])
+        let parts = line.split(separator: ",").map(String.init)
+        guard parts.count == 2,
+            let latitude = coordinateValue(parts[0], positive: "N", negative: "S"),
+            let longitude = coordinateValue(parts[1], positive: "E", negative: "W")
         else { return nil }
         return (latitude, longitude)
+    }
+
+    /// One half of a pair: a signed number (Google, `-122.481740`) or Apple Maps' unsigned degrees
+    /// with a hemisphere letter (`122.48064° W`), where S and W mean negative. A letter from the
+    /// other axis fails, so a pair pasted the wrong way round isn't read as a place.
+    private static func coordinateValue(_ text: String, positive: Character, negative: Character) -> Double? {
+        var trimmed = text.replacingOccurrences(of: "\u{00B0}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        var sign = 1.0
+        if let last = trimmed.last, last.isLetter {
+            guard last == positive || last == negative else { return nil }
+            sign = last == negative ? -1 : 1
+            trimmed = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        return Double(trimmed).map { $0 * sign }
     }
 
     /// True when the lat/long fields hold something but `parseGPS` can't read it - the case where a

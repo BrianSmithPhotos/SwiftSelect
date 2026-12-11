@@ -70,6 +70,14 @@ final class PhotoBrowserViewModel {
     var editableDescription: String = ""
     var editableKeywords: String = ""
 
+    /// A coordinate pair typed or pasted into the Location section - Apple Maps' `37.97142° N,
+    /// 122.48064° W` or Google's `37.973444, -122.481740` - for `setLocation(scope:)`. Kept across
+    /// selections on purpose, so one paste can be applied to several photos in turn.
+    var locationEntryText: String = ""
+    /// Outcome of the last `setLocation`, shown under its buttons rather than in the Save section's
+    /// line, which sits far up the sheet. Cleared on selection change.
+    var locationStatusMessage: String?
+
     /// The keywords `loadEditBuffer` (or a staged draft) put in `editableKeywords` for the current
     /// photo, so `suggestAI` can tell what the user has added by hand since (see
     /// `MetadataEditParsing.userAddedKeywords`) — mirrors the Mac app's `loadedKeywords`.
@@ -714,6 +722,7 @@ final class PhotoBrowserViewModel {
         // Shared status line for the Timeline-GPS suggestion — cleared up front so a previous
         // photo's message (e.g. a matched location) doesn't linger on a newly selected photo.
         gpsSuggestionStatusMessage = nil
+        locationStatusMessage = nil
         // Same reasoning for the previous photo's AI result and the image it was derived from, plus
         // its subject crop: a manual override belongs to the photo it was drawn on, and the in-flight
         // crop task is for the outgoing selection.
@@ -861,6 +870,79 @@ final class PhotoBrowserViewModel {
             ? "Saved to \(targets.count) file(s)."
             : "Saved \(targets.count - failureCount)/\(targets.count) file(s); \(failureCount) failed."
         return .saved(fileCount: targets.count, failureCount: failureCount)
+    }
+
+    /// Short on purpose: setting a location waits on this, and a missing altitude costs little.
+    private static let locationAltitudeTimeoutSeconds: Double = 3
+
+    /// Stages `locationEntryText` as the GPS of every photo in `scope`, with an altitude looked up
+    /// on the way. Only GPS changes: each photo keeps its own staged description and keywords,
+    /// unlike `saveMetadata`, which would copy the previewed photo's onto all of them.
+    func setLocation(scope: MetadataSaveScope) {
+        Task { await performSetLocation(scope: scope) }
+    }
+
+    private func performSetLocation(scope: MetadataSaveScope) async {
+        guard !isSavingMetadata else { return }
+        guard let pair = MetadataEditParsing.coordinatePair(locationEntryText) else {
+            locationStatusMessage = "Location not set: couldn't read the coordinates."
+            return
+        }
+        let requested: [PhotoAsset]
+        switch scope {
+        case .singleAsset(let asset): requested = [asset]
+        case .captureSet(let captureSet): requested = captureSet.members
+        case .manualSelection(let assets): requested = assets
+        }
+        let targets = MetadataWriteFieldRules.writableTargets(requested)
+        guard !targets.isEmpty else {
+            locationStatusMessage = "Nothing to set - this app puts no location on clips."
+            return
+        }
+
+        isSavingMetadata = true
+        locationStatusMessage = "Setting location…"
+        defer { isSavingMetadata = false }
+        let altitude = await Deadline.value(within: Self.locationAltitudeTimeoutSeconds) {
+            await self.elevation(latitude: pair.latitude, longitude: pair.longitude)
+        }
+        let gps = GPSCoordinate(latitude: pair.latitude, longitude: pair.longitude, altitude: altitude)
+        do {
+            try MetadataWriteFieldRules.validate(gps: gps)
+        } catch {
+            locationStatusMessage = "Location not set: \(error.localizedDescription)"
+            return
+        }
+        guard let store = await ensureSidecarStagingStore() else {
+            locationStatusMessage = "Location not set: the staging folder is unavailable."
+            return
+        }
+
+        var failureCount = 0
+        for target in targets {
+            // `stage` rewrites the sidecar whole, so an existing draft is passed through - the same
+            // reason `restage` reads it back.
+            let draft = try? store.stagedDraft(for: target.url)
+            do {
+                try await store.stage(
+                    title: draft?.title, description: draft?.description ?? target.descriptionText,
+                    keywords: draft?.keywords ?? keywordsToStage(target.keywords, for: target),
+                    gps: gps, for: target.url)
+                updateAsset(target.id) {
+                    $0.gpsLatitude = gps.latitude
+                    $0.gpsLongitude = gps.longitude
+                    $0.gpsAltitude = gps.altitude
+                }
+            } catch {
+                failureCount += 1
+            }
+        }
+        locationStatusMessage =
+            failureCount == 0
+            ? "Location set on \(targets.count) file(s)."
+            : "Location set on \(targets.count - failureCount)/\(targets.count) file(s); \(failureCount) failed."
+        // The previewed photo now has GPS, so its place keywords can be looked up as for any other.
+        await lookupLocationKeywordsIfNeeded()
     }
 
     /// `keywords` plus whatever app bookkeeping the file carries: a derivative's decoder token and a
@@ -1857,20 +1939,23 @@ final class PhotoBrowserViewModel {
     /// `gpsAltitude`. Cache-first, then `ElevationLookupService` (USGS in the US, Open-Meteo
     /// elsewhere), caching the result — same order as the Mac app's `lookupElevation`. Silent on failure (altitude just stays blank).
     private func lookupElevation(latitude: Double, longitude: Double, memberIDs: [PhotoAsset.ID]) async {
-        guard let elevationCache = await ensureElevationCache() else { return }
-
-        let elevation: Double
-        if let cached = try? await elevationCache.cachedElevation(latitude: latitude, longitude: longitude) {
-            elevation = cached
-        } else if let looked = try? await elevationService.lookupElevation(latitude: latitude, longitude: longitude) {
-            try? await elevationCache.store(latitude: latitude, longitude: longitude, elevationMeters: looked)
-            elevation = looked
-        } else {
-            return
-        }
+        guard let elevation = await elevation(latitude: latitude, longitude: longitude) else { return }
         for id in memberIDs {
             updateAsset(id) { $0.gpsAltitude = elevation }
         }
+    }
+
+    /// The lookup itself, returning the value - split out so `setLocation` can put it on a
+    /// deadline without writing members it isn't setting.
+    private func elevation(latitude: Double, longitude: Double) async -> Double? {
+        guard let elevationCache = await ensureElevationCache() else { return nil }
+        if let cached = try? await elevationCache.cachedElevation(latitude: latitude, longitude: longitude) {
+            return cached
+        }
+        guard let looked = try? await elevationService.lookupElevation(latitude: latitude, longitude: longitude)
+        else { return nil }
+        try? await elevationCache.store(latitude: latitude, longitude: longitude, elevationMeters: looked)
+        return looked
     }
 
     /// This set's members as they are now rather than as the batch's snapshot of the folder had

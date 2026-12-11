@@ -119,6 +119,26 @@ final class MetadataEditParsingTests: XCTestCase {
         XCTAssertEqual(pair?.longitude, -122.481740)
     }
 
+    /// The exact clipboard text from an Apple Maps copy (2026-12-10): degree signs and
+    /// hemisphere letters instead of signs.
+    func testCoordinatePairReadsAppleMapsHemispheres() {
+        let pair = MetadataEditParsing.coordinatePair("37.97142\u{00B0} N, 122.48064\u{00B0} W")
+
+        XCTAssertEqual(pair?.latitude, 37.97142)
+        XCTAssertEqual(pair?.longitude, -122.48064)
+    }
+
+    func testCoordinatePairSouthAndEastHemispheres() {
+        let pair = MetadataEditParsing.coordinatePair("33.8568\u{00B0} S, 151.2153\u{00B0} E")
+
+        XCTAssertEqual(pair?.latitude, -33.8568)
+        XCTAssertEqual(pair?.longitude, 151.2153)
+    }
+
+    func testCoordinatePairRejectsSwappedHemispheres() {
+        XCTAssertNil(MetadataEditParsing.coordinatePair("122.48064\u{00B0} W, 37.97142\u{00B0} N"))
+    }
+
     func testCoordinatePairSingleNumberReturnsNil() {
         XCTAssertNil(MetadataEditParsing.coordinatePair("37.973444"))
     }

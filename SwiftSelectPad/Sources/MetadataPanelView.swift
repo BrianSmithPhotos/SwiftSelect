@@ -14,10 +14,11 @@ import SwiftSelectCore
 /// Title stays read-only here, same as the Mac app: it's a live rename preview computed by
 /// `PhotoBrowserViewModel.titlePreview`, never independently typed — the "Batch" field is what
 /// actually drives it (docs/SPEC.md §4's manual per-session label). Renaming itself only takes
-/// effect on the destination copy made at Process & Move time. GPS is read-only here: a location is
-/// auto-suggested from `Timeline.json` for GPS-less photos (`suggestGPSIfNeeded`, triggered by the
-/// `.task` below) and applied straight to the asset, with a manual altitude re-lookup button — but
-/// there are no editable lat/long fields, unlike the Mac app.
+/// effect on the destination copy made at Process & Move time. A location is auto-suggested from
+/// `Timeline.json` for GPS-less photos (`suggestGPSIfNeeded`, triggered by the `.task` below) and
+/// applied straight to the asset, with a manual altitude re-lookup button. There are no lat/long edit
+/// fields as on the Mac: instead one Coordinates field takes a pasted pair and Set Location stages
+/// it as GPS only (`PhotoBrowserViewModel.setLocation`).
 ///
 /// The AI Suggestions section has a model picker (free-text field + presets menu, `mlx:`/`openrouter:`/
 /// `foundation:` on iPad) and a Suggest/Cancel button driving `PhotoBrowserViewModel.startAISuggestion()`;
@@ -161,29 +162,28 @@ struct MetadataPanelView: View {
                                 LabeledContent("Captured", value: capturedAt.formatted())
                             }
                         }
-                        if asset.gpsLatitude != nil || asset.gpsLongitude != nil
-                            || viewModel.gpsSuggestionStatusMessage != nil {
-                            Section("Location") {
-                                LabeledContent("Latitude", value: asset.gpsLatitude.map { String(format: "%.5f", $0) } ?? "—")
-                                LabeledContent("Longitude", value: asset.gpsLongitude.map { String(format: "%.5f", $0) } ?? "—")
-                                LabeledContent("Altitude") {
-                                    HStack(spacing: 8) {
-                                        Text(asset.gpsAltitude.map { String(format: "%.0f m", $0) } ?? "—")
-                                        Button {
-                                            Task { await viewModel.refreshAltitude() }
-                                        } label: {
-                                            Image(systemName: "arrow.clockwise")
-                                        }
-                                        .buttonStyle(.borderless)
-                                        .disabled(viewModel.isLookingUpAltitude || asset.gpsLatitude == nil)
+                        // Always shown for a photo: a GPS-less one needs the Coordinates field.
+                        Section("Location") {
+                            LabeledContent("Latitude", value: asset.gpsLatitude.map { String(format: "%.5f", $0) } ?? "—")
+                            LabeledContent("Longitude", value: asset.gpsLongitude.map { String(format: "%.5f", $0) } ?? "—")
+                            LabeledContent("Altitude") {
+                                HStack(spacing: 8) {
+                                    Text(asset.gpsAltitude.map { String(format: "%.0f m", $0) } ?? "—")
+                                    Button {
+                                        Task { await viewModel.refreshAltitude() }
+                                    } label: {
+                                        Image(systemName: "arrow.clockwise")
                                     }
-                                }
-                                if let gpsMessage = viewModel.gpsSuggestionStatusMessage {
-                                    Text(gpsMessage)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
+                                    .buttonStyle(.borderless)
+                                    .disabled(viewModel.isLookingUpAltitude || asset.gpsLatitude == nil)
                                 }
                             }
+                            if let gpsMessage = viewModel.gpsSuggestionStatusMessage {
+                                Text(gpsMessage)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            setLocationControls(asset)
                         }
                         processMoveSection(asset)
                     }
@@ -238,6 +238,35 @@ struct MetadataPanelView: View {
             // one clip sorting first in a selection took the whole AI section away.
             Section("AI Suggestions") { batchSuggestionControls }
             processMoveSection(asset)
+        }
+    }
+
+    /// Coordinates field plus three scopes, like the Save buttons. Sets GPS only - see
+    /// `PhotoBrowserViewModel.setLocation(scope:)`.
+    @ViewBuilder
+    private func setLocationControls(_ asset: PhotoAsset) -> some View {
+        TextField("Coordinates", text: $viewModel.locationEntryText, prompt: Text("Paste from Apple Maps"))
+            .autocorrectionDisabled()
+            .textInputAutocapitalization(.never)
+        Button("Set Location (This File)") {
+            viewModel.setLocation(scope: .singleAsset(asset))
+        }
+        .disabled(saveIsBlocked)
+        Button("Set Location (Capture Set)") {
+            guard let captureSet = viewModel.selectedCaptureSet else { return }
+            viewModel.setLocation(scope: .captureSet(captureSet))
+        }
+        .disabled(viewModel.selectedCaptureSet == nil || saveIsBlocked)
+        Button("Set Location (Current Selection)") {
+            let assets = viewModel.manualSelectionAssets
+            guard !assets.isEmpty else { return }
+            viewModel.setLocation(scope: .manualSelection(assets))
+        }
+        .disabled(!viewModel.hasMultiSelection || saveIsBlocked)
+        if let locationStatusMessage = viewModel.locationStatusMessage {
+            Text(locationStatusMessage)
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
