@@ -74,10 +74,9 @@ Foundation Models with `@Generable` guided generation, which *guarantees* a type
 `{description, keywords, species}` result rather than the free-form JSON the small local models emit
 unreliably. The typed `species` field feeds the eBird `attachScientificNames` binomial lookup
 directly on iPad. **Build constraint:** Foundation Models image input needs the macOS 27 / iOS 27
-SDK, which currently ships only in **Xcode-beta** — so the whole repo is now built with that
-toolchain. Run `swift build`/`swift test` with
-`DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`, and `scripts/build-app-bundle.sh`
-sets it automatically. The deployment floor is macOS 27 / iOS 27, which gives Liquid Glass on Mac
+SDK, so the whole repo is built with **Xcode 27.2** (`/Applications/Xcode.app`), which
+`xcode-select` already points at; `scripts/build-app-bundle.sh` also sets it explicitly. Don't use
+`/Applications/Xcode-beta.app`: it is 27.0, older than 27.2. The deployment floor is macOS 27 / iOS 27, which gives Liquid Glass on Mac
 (SwiftPM records the linked SDK as equal to the floor, and AppKit reads that to pick the design).
 **The inspector width is fixed on purpose** (`inspectorColumnWidth(445)`, Brian's chosen width): with
 the new design, dragging the `.inspector` divider crashes the app in

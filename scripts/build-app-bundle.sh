@@ -5,10 +5,10 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-# The FoundationModelsProvider needs the macOS 27 SDK for Foundation Models image input, which only
-# ships in Xcode-beta right now — so the whole app is built with that toolchain (see CLAUDE.md
-# "Hardware & model notes"). Override DEVELOPER_DIR for a machine whose beta lives elsewhere.
-export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}"
+# Xcode 27.2 (macOS/iOS 27.2 SDKs), which the FoundationModelsProvider's image input needs. Set
+# explicitly so a stray xcode-select can't pick the older Xcode-beta (27.0) instead. Override
+# DEVELOPER_DIR for a machine whose Xcode lives elsewhere.
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
 
 APP_NAME="SwiftSelect"
 BUNDLE_ID="photos.briansmith.swiftselect"
