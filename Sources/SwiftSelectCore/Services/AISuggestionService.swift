@@ -56,7 +56,8 @@ public struct AISuggestionService {
     public func suggest(
         provider: AIProvider, model: String, image: CGImage, existingDescription: String,
         existingKeywords: String, locationContext: String = "", birdCandidateSpecies: String = "",
-        promptProfile: PromptProfile = .full, birdCandidatesAreCommonNamesOnly: Bool = false
+        promptProfile: PromptProfile = .full, birdCandidatesAreCommonNamesOnly: Bool = false,
+        identifiedBird: String = ""
     ) async throws -> AISuggestionResult {
         try await provider.ensureVisionCapable(model: model)
 
@@ -65,7 +66,8 @@ public struct AISuggestionService {
             existingDescription: existingDescription, existingKeywords: existingKeywords,
             locationContext: locationContext, category: category,
             birdCandidateSpecies: birdCandidateSpecies, promptProfile: promptProfile,
-            birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly)
+            birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly,
+            identifiedBird: identifiedBird)
 
         do {
             var result = try await requestAndParse(
@@ -117,15 +119,16 @@ public struct AISuggestionService {
     public static func buildUserPrompt(
         existingDescription: String, existingKeywords: String, locationContext: String,
         category: SceneCategory, birdCandidateSpecies: String = "", promptProfile: PromptProfile = .full,
-        birdCandidatesAreCommonNamesOnly: Bool = false
+        birdCandidatesAreCommonNamesOnly: Bool = false, identifiedBird: String = ""
     ) -> String {
+        let identifiedBirdLine = identifiedBird.isEmpty ? "" : "\n" + identifiedBirdInstruction(identifiedBird)
         switch promptProfile {
         case .full:
             return fullUserPrompt(
                 existingDescription: existingDescription, existingKeywords: existingKeywords,
                 locationContext: locationContext, category: category,
                 birdCandidateSpecies: birdCandidateSpecies,
-                birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly)
+                birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly) + identifiedBirdLine
         case .compact:
             return compactUserPrompt(
                 existingDescription: existingDescription, existingKeywords: existingKeywords,
@@ -137,8 +140,22 @@ public struct AISuggestionService {
                 existingDescription: existingDescription, existingKeywords: existingKeywords,
                 locationContext: locationContext, category: category,
                 birdCandidateSpecies: birdCandidateSpecies,
-                birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly)
+                birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly) + identifiedBirdLine
         }
+    }
+
+    /// `BirdIdentificationService`'s confident pick, as "Common Name (Scientific name)". Sent last so
+    /// it reads as the final word after the long candidate list. The way out is limited to "clearly a
+    /// different kind of bird": the classifier beats the LLMs on look-alikes, which is exactly where
+    /// an LLM would otherwise talk itself out of it. The `.compact` profile (iPad's small models)
+    /// doesn't take it yet.
+    static func identifiedBirdInstruction(_ identifiedBird: String) -> String {
+        "A specialist bird classifier, run on this photo against the birds recently reported at this "
+            + "location, identified the main bird as \(identifiedBird). Treat this as the correct "
+            + "species: use this exact common and scientific name in the description and keywords, "
+            + "ahead of any species in the list above, and do not second-guess it between "
+            + "look-alikes. Only depart from it if the photo clearly shows a different kind of bird "
+            + "altogether."
     }
 
     /// The original prompt, unchanged — the only variant capable models (Mac/OpenRouter) use. Species-ID

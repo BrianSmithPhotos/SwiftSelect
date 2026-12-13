@@ -305,6 +305,9 @@ final class SourceBrowserViewModel {
     /// `foundation:` provider's typed species guess (see `EBirdCandidateFormatting.regionalScientificName`)
     /// and to attach binomials, since that provider is sent no candidate list to work from.
     private var birdScientificNamesByRepresentativeID: [PhotoAsset.ID: [String: String]] = [:]
+    /// The prompt's seasonal species as eBird code -> "Common Name (Scientific name)": the codes are
+    /// what `BirdIdentificationService` scores against, the names what its pick is sent as.
+    private var birdPromptSpeciesByRepresentativeID: [PhotoAsset.ID: [String: String]] = [:]
 
     /// The reverse geocode's city/county/state keywords, kept per capture set. The selected set puts
     /// these straight into the edit buffer, from where a save carries them to the file; a batch run
@@ -1054,6 +1057,14 @@ final class SourceBrowserViewModel {
 
     private var ebirdCache: EBirdCache?
 
+    /// One instance for the app's lifetime, so the Core ML model loads once. Nil when the files from
+    /// `scripts/build-bioclip-model.py` aren't installed; the AI flow then runs as before.
+    @ObservationIgnored private lazy var birdClassifier: BirdClassifier? = {
+        guard let directory = try? BirdClassifier.defaultDirectory() else { return nil }
+        let classifier = BirdClassifier(directory: directory)
+        return classifier.isInstalled ? classifier : nil
+    }()
+
     private func ensureEBirdCache() async -> EBirdCache? {
         if let ebirdCache { return ebirdCache }
         do {
@@ -1407,6 +1418,11 @@ final class SourceBrowserViewModel {
         birdCandidateSpeciesByRepresentativeID[representativeID] = candidateList
         birdScientificNamesByRepresentativeID[representativeID] =
             EBirdCandidateFormatting.scientificNameByCommonName(speciesCodes: codes, taxonomy: taxonomy)
+        let promptCodeSet = Set(promptCodes)
+        birdPromptSpeciesByRepresentativeID[representativeID] = Dictionary(
+            taxonomy.filter { promptCodeSet.contains($0.speciesCode) && $0.category == "species" }
+                .map { ($0.speciesCode, "\($0.commonName) (\($0.scientificName))") },
+            uniquingKeysWith: { first, _ in first })
         Self.ebirdLogger.log(
             "Bird candidates: region=\(regionCode, privacy: .public) for=\(representativeID.lastPathComponent, privacy: .public) speciesCodes=\(codes.count, privacy: .public) prompt=\(promptCodes.count, privacy: .public) matched=\(taxonomy.count, privacy: .public)"
         )
@@ -1508,12 +1524,13 @@ final class SourceBrowserViewModel {
             ? ""
             : representativeID.flatMap { birdCandidateSpeciesByRepresentativeID[$0] } ?? ""
         let promptProfile: PromptProfile = selection.providerID == .foundation ? .guided : .full
+        let identifiedBird = await identifiedBird(representativeID: representativeID, image: image)
 
         let result = try await aiSuggestionService.suggest(
             provider: provider, model: selection.modelName, image: image,
             existingDescription: existingDescription, existingKeywords: existingKeywords,
             locationContext: locationContext, birdCandidateSpecies: birdCandidateSpecies,
-            promptProfile: promptProfile)
+            promptProfile: promptProfile, identifiedBird: identifiedBird)
         var description = result.description
         var keywords = result.keywords
 
@@ -1553,6 +1570,18 @@ final class SourceBrowserViewModel {
             }
         }
         return (description, keywords, result)
+    }
+
+    /// The local classifier's confident species for this image, as "Common Name (Scientific name)",
+    /// or "" without one. Scored against the same seasonal list the prompt offers, so it needs a GPS
+    /// fix; it sees the exact image the LLM is sent, subject crop included.
+    private func identifiedBird(representativeID: PhotoAsset.ID?, image: CGImage) async -> String {
+        guard let classifier = birdClassifier,
+            let species = representativeID.flatMap({ birdPromptSpeciesByRepresentativeID[$0] })
+        else { return "" }
+        let pick = await BirdIdentificationService.identify(
+            image, speciesCodes: Array(species.keys), classifier: classifier)
+        return pick.flatMap { species[$0.speciesCode] } ?? ""
     }
 
     /// Sends the AI-source representative image (docs/SPEC.md §6: prefer RAW over a heavily

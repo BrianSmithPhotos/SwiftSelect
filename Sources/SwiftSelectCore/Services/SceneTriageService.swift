@@ -20,16 +20,7 @@ public enum SceneTriageService {
     /// top observations either way so a triage miss (e.g. "bird" scoring under threshold behind a
     /// more specific label) is diagnosable from Console instead of guessed at.
     public static func classify(_ image: CGImage) -> SceneCategory {
-        let request = VNClassifyImageRequest()
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do {
-            try handler.perform([request])
-        } catch {
-            logger.log(
-                "Scene triage request failed: \(error.localizedDescription, privacy: .public)")
-            return .other
-        }
-        guard let observations = request.results else { return .other }
+        guard let observations = observations(in: image) else { return .other }
 
         let topObservations = observations.prefix(loggedObservationCount)
             .map { "\($0.identifier)=\(String(format: "%.2f", $0.confidence))" }
@@ -59,5 +50,26 @@ public enum SceneTriageService {
             }
         }
         return .other
+    }
+
+    /// Vision's raw "bird" confidence (0 when absent or the request fails), for the bird
+    /// classifier's gate. That gate wants a much lower bar than `classify`'s word-limit threshold:
+    /// on a real shoot, non-birds (a bridge, a windsurfer, a hydrofoil) all scored 0.00 while
+    /// sandpipers on rocks scored 0.15-0.27, right at `confidenceThreshold`.
+    public static func birdConfidence(in image: CGImage) -> Float {
+        observations(in: image)?.first(where: { $0.identifier == "bird" })?.confidence ?? 0
+    }
+
+    private static func observations(in image: CGImage) -> [VNClassificationObservation]? {
+        let request = VNClassifyImageRequest()
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            logger.log(
+                "Scene triage request failed: \(error.localizedDescription, privacy: .public)")
+            return nil
+        }
+        return request.results
     }
 }

@@ -74,6 +74,26 @@ final class SpeciesEmbeddingTableTests: XCTestCase {
     }
 }
 
+final class BirdIdentificationServiceTests: XCTestCase {
+    func testConfidentPickNeedsMostOfTheProbability() {
+        let least = BirdSpeciesScore(speciesCode: "leasan", probability: 0.76)
+        XCTAssertEqual(BirdIdentificationService.confidentPick([least]), least)
+        XCTAssertNil(BirdIdentificationService.confidentPick(
+            [BirdSpeciesScore(speciesCode: "leasan", probability: 0.45)]))
+        XCTAssertNil(BirdIdentificationService.confidentPick([]))
+    }
+
+    func testNoSpeciesListSkipsWithoutTouchingTheModel() async {
+        let classifier = BirdClassifier(directory: URL(fileURLWithPath: "/nonexistent"))
+        let image = try! XCTUnwrap(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+            .makeImage())
+        let pick = await BirdIdentificationService.identify(image, speciesCodes: ["leasan"], classifier: classifier)
+        XCTAssertNil(pick)
+    }
+}
+
 /// End to end against the files `scripts/build-bioclip-model.py` installs and two real frames in the
 /// gitignored `samples/`; skips when either is missing. Expected answers were confirmed by Brian and
 /// match PyTorch (Least 0.76 on L1099620, against Marin's 228 recent species).
@@ -93,13 +113,25 @@ final class BirdClassifierModelTests: XCTestCase {
         XCTAssertGreaterThan(scores.first?.probability ?? 0, 0.6)
     }
 
+    func testIdentifyGatesOnVisionThenPicksTheSpecies() async throws {
+        let (classifier, image) = try loaded("L1099620.JPG")
+        XCTAssertGreaterThanOrEqual(SceneTriageService.birdConfidence(in: image), BirdIdentificationService.birdGate)
+        let pick = await BirdIdentificationService.identify(image, speciesCodes: candidates, classifier: classifier)
+        XCTAssertEqual(pick?.speciesCode, "leasan")
+    }
+
     private func classify(_ name: String) async throws -> [BirdSpeciesScore] {
+        let (classifier, image) = try loaded(name)
+        return try await classifier.classify(image, speciesCodes: candidates)
+    }
+
+    private func loaded(_ name: String) throws -> (BirdClassifier, CGImage) {
         let classifier = BirdClassifier(directory: try BirdClassifier.defaultDirectory())
         try XCTSkipUnless(classifier.isInstalled, "bird classifier not built")
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("samples").appendingPathComponent(name)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "\(name) not in samples/")
-        return try await classifier.classify(try preview(url), speciesCodes: candidates)
+        return (classifier, try preview(url))
     }
 
     /// The app's 2048px oriented preview, which is what the classifier will see there.

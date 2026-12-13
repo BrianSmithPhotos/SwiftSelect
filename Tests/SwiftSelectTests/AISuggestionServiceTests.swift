@@ -355,6 +355,45 @@ final class AISuggestionServiceTests: XCTestCase {
         XCTAssertFalse(prompt.contains("verified as ever recorded"))
     }
 
+    func testSuggestEndsThePromptWithTheIdentifiedBird() async throws {
+        let provider = FakeAIProvider()
+        provider.chatResponses = [
+            .success(#"{"description": "A small sandpiper on rocks.", "keywords": ["sandpiper"]}"#)
+        ]
+
+        _ = try await AISuggestionService().suggest(
+            provider: provider, model: "qwen3.6:35b", image: makeImage(), existingDescription: "",
+            existingKeywords: "", birdCandidateSpecies: "Surfbird (Calidris virgata)",
+            identifiedBird: "Least Sandpiper (Calidris minutilla)")
+
+        let prompt = try XCTUnwrap(provider.userPromptsPerCall.first)
+        let lastLine = try XCTUnwrap(prompt.components(separatedBy: "\n").last)
+        XCTAssertTrue(lastLine.contains("identified the main bird as Least Sandpiper (Calidris minutilla)"))
+    }
+
+    func testGuidedPromptAlsoCarriesTheIdentifiedBird() {
+        let prompt = AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
+            promptProfile: .guided, identifiedBird: "American Coot (Fulica americana)")
+        XCTAssertTrue(prompt.hasSuffix(AISuggestionService.identifiedBirdInstruction("American Coot (Fulica americana)")))
+    }
+
+    func testNoIdentifiedBirdLeavesThePromptUnchanged() {
+        let without = AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird)
+        XCTAssertFalse(without.contains("specialist bird classifier"))
+        XCTAssertEqual(without, AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
+            identifiedBird: ""))
+    }
+
+    func testCompactPromptDoesNotTakeTheIdentifiedBirdYet() {
+        let prompt = AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
+            promptProfile: .compact, identifiedBird: "American Coot (Fulica americana)")
+        XCTAssertFalse(prompt.contains("specialist bird classifier"))
+    }
+
     func testSuggestPropagatesVisionCheckFailureWithoutSendingChat() async {
         let provider = FakeAIProvider()
         provider.visionCheckError = AISuggestionError.provider("not vision-capable")
