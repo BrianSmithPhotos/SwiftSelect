@@ -98,6 +98,30 @@ final class BirdIdentificationServiceTests: XCTestCase {
         XCTAssertNil(BirdIdentificationService.confidentPick([]))
     }
 
+    func testCropIsTheBoxInPixelsPaddedEachSideWithinTheFrame() throws {
+        let image = try XCTUnwrap(CGContext(
+            data: nil, width: 1000, height: 500, bitsPerComponent: 8, bytesPerRow: 4000,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)?
+            .makeImage())
+        // 0.4...0.6 across, 0.2...0.6 down = 200x200 px at (400, 100); padded 50 px each side.
+        XCTAssertEqual(BirdIdentificationService.cropRect(for: CGRect(x: 0.4, y: 0.2, width: 0.2, height: 0.4), in: image, padding: 0.25),
+                       CGRect(x: 350, y: 50, width: 300, height: 300))
+        // At the corner the padding stops at the frame's edge.
+        XCTAssertEqual(BirdIdentificationService.cropRect(for: CGRect(x: 0, y: 0, width: 0.1, height: 0.2), in: image, padding: 0.25),
+                       CGRect(x: 0, y: 0, width: 125, height: 125))
+    }
+
+    func testAveragingTheFramingsLetsOnlyAnAgreedSpeciesStayConfident() {
+        let framings = [
+            [BirdSpeciesScore(speciesCode: "surfbi", probability: 0.6), BirdSpeciesScore(speciesCode: "leasan", probability: 0.4)],
+            [BirdSpeciesScore(speciesCode: "leasan", probability: 0.8), BirdSpeciesScore(speciesCode: "surfbi", probability: 0.2)],
+        ]
+        let scores = BirdIdentificationService.averaged(framings)
+        XCTAssertEqual(scores.map(\.speciesCode), ["leasan", "surfbi"])
+        XCTAssertEqual(scores[0].probability, 0.6, accuracy: 0.0001)
+        XCTAssertEqual(BirdIdentificationService.averaged([]), [])
+    }
+
     func testNoSpeciesListSkipsWithoutTouchingTheModel() async {
         let classifier = BirdClassifier(directory: URL(fileURLWithPath: "/nonexistent"))
         let image = try! XCTUnwrap(CGContext(
@@ -135,18 +159,72 @@ final class BirdClassifierModelTests: XCTestCase {
         XCTAssertEqual(pick?.speciesCode, "leasan")
     }
 
+    /// Herons, egrets and coots, each named on its own crop. The flying bird was a Least
+    /// Sandpiper; too small and blurred to name, it must not come back as anything else.
+    func testIdentifiesEachBirdInAMixedGroup() async throws {
+        let (classifier, image) = try loaded("1097140_SanRafael_20261206_1412_OM-3_OM-100-400mm-F5.0-6.3-II.jpg", fullResolution: true)
+        let detector = try installedDetector()
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: candidates + waterbirds, classifier: classifier, detector: detector)
+        XCTAssertEqual(image.width, 3326, "the full frame, not upscaled")
+        XCTAssertEqual(Set(picks.map(\.speciesCode)), ["greegr", "snoegr", "y00475", "grbher3"])
+    }
+
+    /// The same scene from the RAW: a 3:4 portrait frame, where squeezing the whole frame to the
+    /// detector's 640x640 dropped the heron to 0.64. Tiles bring it back. Read from the DxO folder,
+    /// not samples/, so it skips on another machine.
+    func testFindsTheHeronInTheFullRawFrame() async throws {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
+            "Pictures/DxO/12 December/06/1097140_SanRafael_20261206_1412_OM-3_OM-100-400mm-F5.0-6.3-II.orf")
+        try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "San Rafael RAW not on this machine")
+        let classifier = BirdClassifier(directory: try BirdClassifier.defaultDirectory())
+        try XCTSkipUnless(classifier.isInstalled, "bird classifier not built")
+        let image = try NativeMetadataReader().extractPreview(
+            at: url, maxPixelSize: BirdIdentificationService.fullResolutionMaxPixelSize)
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: candidates + waterbirds, classifier: classifier, detector: try installedDetector())
+        XCTAssertEqual(Set(picks.map(\.speciesCode)), ["greegr", "snoegr", "y00475", "grbher3"])
+    }
+
+    /// Three Least Sandpipers, one preening in a pose BioCLIP reads as Surfbird at some framings.
+    func testAwkwardPoseIsNotNamedAsALookAlike() async throws {
+        let (classifier, image) = try loaded("L1099620.JPG", fullResolution: true)
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: candidates, classifier: classifier, detector: try installedDetector())
+        XCTAssertEqual(picks.map(\.speciesCode), ["leasan"])
+    }
+
+    func testSingleCootIsNamed() async throws {
+        let (classifier, image) = try loaded("L1099557.JPG", fullResolution: true)
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: candidates, classifier: classifier, detector: try installedDetector())
+        XCTAssertEqual(picks.map(\.speciesCode), ["y00475"])
+    }
+
+    private func installedDetector() throws -> BirdDetector {
+        let detector = BirdDetector(directory: try BirdClassifier.defaultDirectory())
+        try XCTSkipUnless(detector.isInstalled, "bird detector not built")
+        return detector
+    }
+
+    /// Herons, egrets and ducks of a Marin December shoreline, for the mixed-group frame.
+    private let waterbirds = ["greegr", "snoegr", "grbher3", "bcnher", "mallar3", "gadwal", "amewig",
+                              "buffle", "doccor", "brnpel", "baleag", "turvul", "rebmer", "bkbplo"]
+
     private func classify(_ name: String) async throws -> [BirdSpeciesScore] {
         let (classifier, image) = try loaded(name)
         return try await classifier.classify(image, speciesCodes: candidates)
     }
 
-    private func loaded(_ name: String) throws -> (BirdClassifier, CGImage) {
+    private func loaded(_ name: String, fullResolution: Bool = false) throws -> (BirdClassifier, CGImage) {
         let classifier = BirdClassifier(directory: try BirdClassifier.defaultDirectory())
         try XCTSkipUnless(classifier.isInstalled, "bird classifier not built")
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
             .deletingLastPathComponent().appendingPathComponent("samples").appendingPathComponent(name)
         try XCTSkipUnless(FileManager.default.fileExists(atPath: url.path), "\(name) not in samples/")
-        return (classifier, try preview(url))
+        guard fullResolution else { return (classifier, try preview(url)) }
+        return (classifier, try NativeMetadataReader().extractPreview(
+            at: url, maxPixelSize: BirdIdentificationService.fullResolutionMaxPixelSize))
     }
 
     /// The app's 2048px oriented preview, which is what the classifier will see there.

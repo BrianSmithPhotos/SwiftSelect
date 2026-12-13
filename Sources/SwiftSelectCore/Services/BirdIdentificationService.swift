@@ -38,6 +38,78 @@ public enum BirdIdentificationService {
         }
     }
 
+    /// Each confident species in the frame, one pick per species, in detection order (best bird
+    /// first). The detector finds the birds and each is classified on its own crop, so a mixed group
+    /// is named bird by bird instead of blended: a heron and an egret in one whole-frame crop split
+    /// BioCLIP 0.66/0.32, while each on its own scored 0.99 or more. The detector's score is the gate
+    /// for these crops, since Vision's bird label fails on small ones (two coots scored 0.11 and
+    /// 0.06). With no detector, or no bird it can see (too small at 640x640), this falls back to
+    /// `identify`'s whole-frame pick.
+    public static func identifyEach(
+        _ image: CGImage, speciesCodes: [String], classifier: BirdClassifier, detector: BirdDetector?
+    ) async -> [BirdSpeciesScore] {
+        guard !speciesCodes.isEmpty, classifier.isInstalled else { return [] }
+        guard let detector, detector.isInstalled else {
+            return await identify(image, speciesCodes: speciesCodes, classifier: classifier).map { [$0] } ?? []
+        }
+        do {
+            let birds = try await detector.detectInTiles(image)
+            guard !birds.isEmpty else {
+                logger.log("Bird ID: detector found no bird, trying the whole frame")
+                return await identify(image, speciesCodes: speciesCodes, classifier: classifier).map { [$0] } ?? []
+            }
+            var picks: [BirdSpeciesScore] = []
+            for bird in birds {
+                var framings: [[BirdSpeciesScore]] = []
+                for padding in cropPaddings {
+                    guard let crop = image.cropping(to: cropRect(for: bird.box, in: image, padding: padding)) else { continue }
+                    framings.append(try await classifier.classify(crop, speciesCodes: speciesCodes))
+                }
+                let scores = averaged(framings)
+                let top = scores.first.map { "\($0.speciesCode)=\(String(format: "%.2f", $0.probability))" } ?? "none"
+                logger.log("Bird ID: detected=\(bird.score, format: .fixed(precision: 2), privacy: .public) top=\(top, privacy: .public)")
+                if let pick = confidentPick(scores), !picks.contains(where: { $0.speciesCode == pick.speciesCode }) {
+                    picks.append(pick)
+                }
+            }
+            return picks
+        } catch {
+            logger.log("Bird ID failed: \(error.localizedDescription, privacy: .public)")
+            return []
+        }
+    }
+
+    /// The size cap for `identifyEach`'s image: above any camera here, so it is the full frame
+    /// (ImageIO does not upscale past it). A small bird has few pixels even then; from the 2048px
+    /// AI preview a flying Least Sandpiper was 62px wide and read a steady, wrong Gadwal 0.55.
+    public static let fullResolutionMaxPixelSize = 12_000
+
+    /// Each bird is classified at these paddings (a fraction of its box, each side) and the scores
+    /// averaged, so it is named only when the framings agree. One framing is not stable on an
+    /// awkward pose: a preening Least Sandpiper read Surfbird 0.69 at no padding and Least Sandpiper
+    /// 0.71 at 100%, while a clear bird gives the same answer at any of them.
+    static let cropPaddings: [CGFloat] = [0.1, 0.25, 0.5]
+
+    /// The detector's box (fractions of the frame) in pixels, padded each side, within the frame.
+    static func cropRect(for box: CGRect, in image: CGImage, padding: CGFloat) -> CGRect {
+        let width = CGFloat(image.width)
+        let height = CGFloat(image.height)
+        let pixels = CGRect(x: box.minX * width, y: box.minY * height, width: box.width * width, height: box.height * height)
+        return SubjectIsolationService.pad(pixels, by: padding, clampingTo: image).integral
+    }
+
+    /// The mean probability of each species across the framings, best first.
+    static func averaged(_ framings: [[BirdSpeciesScore]]) -> [BirdSpeciesScore] {
+        guard !framings.isEmpty else { return [] }
+        var totals: [String: Float] = [:]
+        for scores in framings {
+            for score in scores { totals[score.speciesCode, default: 0] += score.probability }
+        }
+        return totals
+            .map { BirdSpeciesScore(speciesCode: $0.key, probability: $0.value / Float(framings.count)) }
+            .sorted { $0.probability > $1.probability }
+    }
+
     static func confidentPick(_ scores: [BirdSpeciesScore]) -> BirdSpeciesScore? {
         guard let top = scores.first, top.probability >= confidentProbability else { return nil }
         return top

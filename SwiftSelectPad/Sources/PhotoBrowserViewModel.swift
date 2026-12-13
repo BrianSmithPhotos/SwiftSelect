@@ -368,6 +368,13 @@ final class PhotoBrowserViewModel {
         let classifier = BirdClassifier(directory: documents.appendingPathComponent("BirdClassifier"))
         return classifier.isInstalled ? classifier : nil
     }()
+    /// The same for `scripts/build-bird-detector-model.py`'s RTDETRBird.mlpackage, copied into the
+    /// same folder. Nil without it, and bird ID then classifies the whole frame.
+    @ObservationIgnored private lazy var birdDetector: BirdDetector? = {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let detector = BirdDetector(directory: documents.appendingPathComponent("BirdClassifier"))
+        return detector.isInstalled ? detector : nil
+    }()
     /// Capture-set representatives already reverse-geocoded this session — the once-per-set-per-session
     /// guard so re-viewing a set doesn't re-hit Nominatim. Mirrors `geocodeAppliedRepresentativeIDs`.
     private var geocodeAppliedRepresentativeIDs: Set<PhotoAsset.ID> = []
@@ -2252,8 +2259,8 @@ final class PhotoBrowserViewModel {
         let evaluatedImage = subjectIsolationEnabled ? (await computeSubjectCrop(in: image) ?? image) : image
 
         let (description, keywords, _) = try await aiSuggestion(
-            representativeID: representative.id, provider: provider, selection: selection,
-            image: evaluatedImage, existingDescription: representative.descriptionText,
+            representativeID: representative.id, sourceURL: sourceAsset.url, provider: provider,
+            selection: selection, image: evaluatedImage, existingDescription: representative.descriptionText,
             existingKeywords: representative.keywords.joined(separator: ", "), trustedKeywords: [])
         // The model's list replaces the field wholesale, so the geocode's city/county/state keywords
         // have to be put back deliberately — on the previewed set they survive by sitting in the edit
@@ -2400,7 +2407,7 @@ final class PhotoBrowserViewModel {
     /// may attach a binomial to — the user's own typed hint on the previewed set, and nothing at all
     /// in a batch run, since there is nobody there to have typed one.
     private func aiSuggestion(
-        representativeID: PhotoAsset.ID?, provider: AIProvider, selection: AIModelSelection,
+        representativeID: PhotoAsset.ID?, sourceURL: URL, provider: AIProvider, selection: AIModelSelection,
         image: CGImage, existingDescription: String, existingKeywords: String,
         trustedKeywords: [String]
     ) async throws -> (description: String, keywords: [String], result: AISuggestionResult) {
@@ -2421,15 +2428,15 @@ final class PhotoBrowserViewModel {
             ? .guided
             : (compactPromptModels.contains(aiModelText) ? .compact : .full)
 
-        let identifiedBird = await identifiedBird(
-            representativeID: representativeID, image: image,
+        let identifiedBirds = await identifiedBirds(
+            representativeID: representativeID, sourceURL: sourceURL,
             commonNameOnly: promptProfile == .compact)
         let result = try await aiSuggestionService.suggest(
             provider: provider, model: selection.modelName, image: image,
             existingDescription: existingDescription, existingKeywords: existingKeywords,
             locationContext: locationContext, birdCandidateSpecies: birdCandidateSpecies,
             promptProfile: promptProfile,
-            birdCandidatesAreCommonNamesOnly: true, identifiedBird: identifiedBird)
+            birdCandidatesAreCommonNamesOnly: true, identifiedBirds: identifiedBirds)
         // Deterministically attach the Latin binomial the model likely omitted: if it named a bird
         // by a common name that's in the photo's eBird region taxonomy, look up the scientific name
         // and add it to the description (and as a keyword) — no fabrication, always correct.
@@ -2470,19 +2477,23 @@ final class PhotoBrowserViewModel {
         return (description, keywords, result)
     }
 
-    /// The bird classifier's confident pick from the photo's seasonal list, or "" when there is no
-    /// list, no installed model, no bird or no confident pick. `.compact` takes the common name
-    /// alone, matching its candidate list; the binomial is attached afterwards either way.
-    private func identifiedBird(
-        representativeID: PhotoAsset.ID?, image: CGImage, commonNameOnly: Bool
-    ) async -> String {
+    /// The bird classifier's confident species from the photo's seasonal list, or none when there
+    /// is no list, no installed model, no bird or no confident pick. `.compact` takes common names
+    /// alone, matching its candidate list; the binomial is attached afterwards either way. Decodes
+    /// the source at full size, as the Mac does: each bird is cropped from it, so it sees the whole
+    /// frame even when the AI is sent a subject crop.
+    private func identifiedBirds(
+        representativeID: PhotoAsset.ID?, sourceURL: URL, commonNameOnly: Bool
+    ) async -> [String] {
         guard let classifier = birdClassifier,
-            let taxa = representativeID.flatMap({ birdPromptTaxaByRepresentativeID[$0] })
-        else { return "" }
-        let pick = await BirdIdentificationService.identify(
-            image, speciesCodes: Array(taxa.keys), classifier: classifier)
-        guard let taxon = pick.flatMap({ taxa[$0.speciesCode] }) else { return "" }
-        return commonNameOnly ? taxon.commonName : "\(taxon.commonName) (\(taxon.scientificName))"
+            let taxa = representativeID.flatMap({ birdPromptTaxaByRepresentativeID[$0] }),
+            let image = try? await NativeMetadataReader().extractPreviewAsync(
+                at: sourceURL, maxPixelSize: BirdIdentificationService.fullResolutionMaxPixelSize)
+        else { return [] }
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: Array(taxa.keys), classifier: classifier, detector: birdDetector)
+        return picks.compactMap { taxa[$0.speciesCode] }
+            .map { commonNameOnly ? $0.commonName : "\($0.commonName) (\($0.scientificName))" }
     }
 
     /// AI description/keyword suggestion for the current selection — ported from the Mac app's
@@ -2585,8 +2596,8 @@ final class PhotoBrowserViewModel {
             let userAddedKeywords = MetadataEditParsing.userAddedKeywords(
                 current: MetadataEditParsing.parseKeywords(editableKeywords), loaded: loadedKeywords)
             let (description, keywords, result) = try await aiSuggestion(
-                representativeID: sourceRepresentativeID, provider: provider, selection: selection,
-                image: image, existingDescription: editableDescription,
+                representativeID: sourceRepresentativeID, sourceURL: sourceAsset.url, provider: provider,
+                selection: selection, image: image, existingDescription: editableDescription,
                 existingKeywords: editableKeywords,
                 trustedKeywords: MetadataEditParsing.parseKeywords(editableKeywords))
             guard previewAsset?.id == previewID else { return }

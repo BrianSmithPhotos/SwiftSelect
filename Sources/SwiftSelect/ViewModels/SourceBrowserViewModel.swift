@@ -1065,6 +1065,14 @@ final class SourceBrowserViewModel {
         return classifier.isInstalled ? classifier : nil
     }()
 
+    /// The same for `scripts/build-bird-detector-model.py`'s detector. Nil without it, and bird ID
+    /// then classifies the whole frame.
+    @ObservationIgnored private lazy var birdDetector: BirdDetector? = {
+        guard let directory = try? BirdClassifier.defaultDirectory() else { return nil }
+        let detector = BirdDetector(directory: directory)
+        return detector.isInstalled ? detector : nil
+    }()
+
     private func ensureEBirdCache() async -> EBirdCache? {
         if let ebirdCache { return ebirdCache }
         do {
@@ -1509,7 +1517,7 @@ final class SourceBrowserViewModel {
     /// enrichment may attach a binomial to. That is the user's own typed hint on the selected set,
     /// and nothing at all in a batch run: there is nobody there to have typed one.
     private func aiSuggestion(
-        representativeID: PhotoAsset.ID?, provider: AIProvider, selection: AIModelSelection,
+        representativeID: PhotoAsset.ID?, sourceURL: URL, provider: AIProvider, selection: AIModelSelection,
         image: CGImage, existingDescription: String, existingKeywords: String,
         trustedKeywords: [String]
     ) async throws -> (description: String, keywords: [String], result: AISuggestionResult) {
@@ -1524,13 +1532,13 @@ final class SourceBrowserViewModel {
             ? ""
             : representativeID.flatMap { birdCandidateSpeciesByRepresentativeID[$0] } ?? ""
         let promptProfile: PromptProfile = selection.providerID == .foundation ? .guided : .full
-        let identifiedBird = await identifiedBird(representativeID: representativeID, image: image)
+        let identifiedBirds = await identifiedBirds(representativeID: representativeID, sourceURL: sourceURL)
 
         let result = try await aiSuggestionService.suggest(
             provider: provider, model: selection.modelName, image: image,
             existingDescription: existingDescription, existingKeywords: existingKeywords,
             locationContext: locationContext, birdCandidateSpecies: birdCandidateSpecies,
-            promptProfile: promptProfile, identifiedBird: identifiedBird)
+            promptProfile: promptProfile, identifiedBirds: identifiedBirds)
         var description = result.description
         var keywords = result.keywords
 
@@ -1572,16 +1580,20 @@ final class SourceBrowserViewModel {
         return (description, keywords, result)
     }
 
-    /// The local classifier's confident species for this image, as "Common Name (Scientific name)",
-    /// or "" without one. Scored against the same seasonal list the prompt offers, so it needs a GPS
-    /// fix; it sees the exact image the LLM is sent, subject crop included.
-    private func identifiedBird(representativeID: PhotoAsset.ID?, image: CGImage) async -> String {
+    /// The local classifier's confident species in this photo, each "Common Name (Scientific
+    /// name)", or none. Scored against the same seasonal list the prompt offers, so it needs a GPS
+    /// fix. It decodes the source file at full size rather than using the AI's 2048px image: each
+    /// bird is cropped from it, and a small bird needs every pixel. So it sees the whole frame,
+    /// even when the AI is sent a subject crop.
+    private func identifiedBirds(representativeID: PhotoAsset.ID?, sourceURL: URL) async -> [String] {
         guard let classifier = birdClassifier,
-            let species = representativeID.flatMap({ birdPromptSpeciesByRepresentativeID[$0] })
-        else { return "" }
-        let pick = await BirdIdentificationService.identify(
-            image, speciesCodes: Array(species.keys), classifier: classifier)
-        return pick.flatMap { species[$0.speciesCode] } ?? ""
+            let species = representativeID.flatMap({ birdPromptSpeciesByRepresentativeID[$0] }),
+            let image = try? await NativeMetadataReader().extractPreviewAsync(
+                at: sourceURL, maxPixelSize: BirdIdentificationService.fullResolutionMaxPixelSize)
+        else { return [] }
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: Array(species.keys), classifier: classifier, detector: birdDetector)
+        return picks.compactMap { species[$0.speciesCode] }
     }
 
     /// Sends the AI-source representative image (docs/SPEC.md §6: prefer RAW over a heavily
@@ -1661,7 +1673,8 @@ final class SourceBrowserViewModel {
             let userAddedKeywords = MetadataEditParsing.userAddedKeywords(
                 current: MetadataEditParsing.parseKeywords(editableKeywords), loaded: loadedKeywords)
             let (description, keywords, result) = try await aiSuggestion(
-                representativeID: sourceRepresentativeID, provider: provider, selection: selection,
+                representativeID: sourceRepresentativeID, sourceURL: sourceAsset.url, provider: provider,
+                selection: selection,
                 image: evaluatedImage, existingDescription: editableDescription,
                 existingKeywords: editableKeywords,
                 trustedKeywords: MetadataEditParsing.parseKeywords(editableKeywords))
@@ -1855,7 +1868,8 @@ final class SourceBrowserViewModel {
         let evaluatedImage = subjectIsolationEnabled ? (await computeSubjectCrop(in: image) ?? image) : image
 
         let (description, keywords, _) = try await aiSuggestion(
-            representativeID: representative.id, provider: provider, selection: selection,
+            representativeID: representative.id, sourceURL: sourceAsset.url, provider: provider,
+            selection: selection,
             image: evaluatedImage, existingDescription: representative.descriptionText,
             existingKeywords: representative.keywords.joined(separator: ", "), trustedKeywords: [])
         // The model's list replaces the field wholesale, so the geocode's city/county/state keywords

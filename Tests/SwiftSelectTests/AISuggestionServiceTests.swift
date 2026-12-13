@@ -364,7 +364,7 @@ final class AISuggestionServiceTests: XCTestCase {
         _ = try await AISuggestionService().suggest(
             provider: provider, model: "qwen3.6:35b", image: makeImage(), existingDescription: "",
             existingKeywords: "", birdCandidateSpecies: "Surfbird (Calidris virgata)",
-            identifiedBird: "Least Sandpiper (Calidris minutilla)")
+            identifiedBirds: ["Least Sandpiper (Calidris minutilla)"])
 
         let prompt = try XCTUnwrap(provider.userPromptsPerCall.first)
         let lastLine = try XCTUnwrap(prompt.components(separatedBy: "\n").last)
@@ -374,8 +374,8 @@ final class AISuggestionServiceTests: XCTestCase {
     func testGuidedPromptAlsoCarriesTheIdentifiedBird() {
         let prompt = AISuggestionService.buildUserPrompt(
             existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
-            promptProfile: .guided, identifiedBird: "American Coot (Fulica americana)")
-        XCTAssertTrue(prompt.hasSuffix(AISuggestionService.identifiedBirdInstruction("American Coot (Fulica americana)")))
+            promptProfile: .guided, identifiedBirds: ["American Coot (Fulica americana)"])
+        XCTAssertTrue(prompt.hasSuffix(AISuggestionService.identifiedBirdInstruction(["American Coot (Fulica americana)"])))
     }
 
     func testNoIdentifiedBirdLeavesThePromptUnchanged() {
@@ -384,15 +384,27 @@ final class AISuggestionServiceTests: XCTestCase {
         XCTAssertFalse(without.contains("specialist bird classifier"))
         XCTAssertEqual(without, AISuggestionService.buildUserPrompt(
             existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
-            identifiedBird: ""))
+            identifiedBirds: []))
     }
 
     func testCompactPromptEndsWithTheShortIdentifiedBirdLine() {
         let prompt = AISuggestionService.buildUserPrompt(
             existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
-            promptProfile: .compact, identifiedBird: "American Coot")
+            promptProfile: .compact, identifiedBirds: ["American Coot"])
         XCTAssertTrue(prompt.hasSuffix("\nA bird classifier identified the bird as American Coot. Use this exact species name."))
         XCTAssertFalse(prompt.contains("specialist bird classifier"))
+    }
+
+    func testSeveralIdentifiedBirdsAreListedAsAMixedGroup() {
+        let full = AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
+            identifiedBirds: ["Great Egret (Ardea alba)", "Snowy Egret (Egretta thula)", "American Coot (Fulica americana)"])
+        XCTAssertTrue(full.contains(
+            "identified these species among the birds: Great Egret (Ardea alba), Snowy Egret (Egretta thula) and American Coot (Fulica americana)."))
+        let compact = AISuggestionService.buildUserPrompt(
+            existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
+            promptProfile: .compact, identifiedBirds: ["Great Egret", "Snowy Egret"])
+        XCTAssertTrue(compact.hasSuffix("\nA bird classifier identified the birds as Great Egret and Snowy Egret. Use these exact species names."))
     }
 
     func testSuggestPropagatesVisionCheckFailureWithoutSendingChat() async {

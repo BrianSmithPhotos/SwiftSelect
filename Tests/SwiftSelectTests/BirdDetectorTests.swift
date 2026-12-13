@@ -70,6 +70,44 @@ final class BirdDetectorOutputTests: XCTestCase {
 /// End to end against the model `scripts/build-bird-detector-model.py` installs and the San Rafael
 /// heron-and-egrets frame in the gitignored `samples/`; skips when either is missing. Expected
 /// boxes are PyTorch's on the full-resolution frame (centre x, centre y, width, height).
+final class BirdDetectorTileTests: XCTestCase {
+    func testSquareFrameIsOneTile() {
+        XCTAssertEqual(BirdDetector.tileRects(width: 3326, height: 3326), [CGRect(x: 0, y: 0, width: 3326, height: 3326)])
+    }
+
+    func testPortraitThreeByFourIsTwoOverlappingSquaresTopAndBottom() {
+        XCTAssertEqual(BirdDetector.tileRects(width: 3888, height: 5184), [
+            CGRect(x: 0, y: 0, width: 3888, height: 3888), CGRect(x: 0, y: 1296, width: 3888, height: 3888),
+        ])
+    }
+
+    func testPanoramaGetsEnoughTilesToCoverIt() {
+        XCTAssertEqual(BirdDetector.tileRects(width: 2500, height: 1000), [
+            CGRect(x: 0, y: 0, width: 1000, height: 1000), CGRect(x: 750, y: 0, width: 1000, height: 1000),
+            CGRect(x: 1500, y: 0, width: 1000, height: 1000),
+        ])
+    }
+
+    func testTileBoxBecomesAFractionOfTheWholeFrame() {
+        let box = BirdDetector.frameBox(
+            CGRect(x: 0.5, y: 0.25, width: 0.1, height: 0.2),
+            tile: CGRect(x: 0, y: 1296, width: 3888, height: 3888), width: 3888, height: 5184)
+        XCTAssertEqual(box.minX, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(box.minY, (1296 + 972) / 5184.0, accuracy: 1e-9)
+        XCTAssertEqual(box.width, 0.1, accuracy: 1e-9)
+        XCTAssertEqual(box.height, 0.2 * 3888 / 5184, accuracy: 1e-9)
+    }
+
+    func testTheSameBirdFromTwoTilesIsKeptOnceAtItsBetterScore() {
+        let birds = BirdDetector.withoutDuplicates([
+            DetectedBird(score: 0.68, box: CGRect(x: 0.354, y: 0.516, width: 0.094, height: 0.069)),
+            DetectedBird(score: 0.77, box: CGRect(x: 0.354, y: 0.514, width: 0.095, height: 0.071)),
+            DetectedBird(score: 0.80, box: CGRect(x: 0.762, y: 0.501, width: 0.033, height: 0.021)),
+        ])
+        XCTAssertEqual(birds.map(\.score), [0.80, 0.77])
+    }
+}
+
 final class BirdDetectorModelTests: XCTestCase {
     private let sample = "1097140_SanRafael_20261206_1412_OM-3_OM-100-400mm-F5.0-6.3-II.jpg"
     private let expected: [(name: String, centreX: Double, centreY: Double, width: Double, height: Double)] = [

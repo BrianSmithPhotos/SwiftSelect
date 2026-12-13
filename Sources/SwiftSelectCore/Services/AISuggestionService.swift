@@ -57,7 +57,7 @@ public struct AISuggestionService {
         provider: AIProvider, model: String, image: CGImage, existingDescription: String,
         existingKeywords: String, locationContext: String = "", birdCandidateSpecies: String = "",
         promptProfile: PromptProfile = .full, birdCandidatesAreCommonNamesOnly: Bool = false,
-        identifiedBird: String = ""
+        identifiedBirds: [String] = []
     ) async throws -> AISuggestionResult {
         try await provider.ensureVisionCapable(model: model)
 
@@ -67,7 +67,7 @@ public struct AISuggestionService {
             locationContext: locationContext, category: category,
             birdCandidateSpecies: birdCandidateSpecies, promptProfile: promptProfile,
             birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly,
-            identifiedBird: identifiedBird)
+            identifiedBirds: identifiedBirds)
 
         do {
             var result = try await requestAndParse(
@@ -119,9 +119,9 @@ public struct AISuggestionService {
     public static func buildUserPrompt(
         existingDescription: String, existingKeywords: String, locationContext: String,
         category: SceneCategory, birdCandidateSpecies: String = "", promptProfile: PromptProfile = .full,
-        birdCandidatesAreCommonNamesOnly: Bool = false, identifiedBird: String = ""
+        birdCandidatesAreCommonNamesOnly: Bool = false, identifiedBirds: [String] = []
     ) -> String {
-        let identifiedBirdLine = identifiedBird.isEmpty ? "" : "\n" + identifiedBirdInstruction(identifiedBird)
+        let identifiedBirdLine = identifiedBirds.isEmpty ? "" : "\n" + identifiedBirdInstruction(identifiedBirds)
         switch promptProfile {
         case .full:
             return fullUserPrompt(
@@ -135,7 +135,7 @@ public struct AISuggestionService {
                 locationContext: locationContext, category: category,
                 birdCandidateSpecies: birdCandidateSpecies,
                 birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly)
-                + (identifiedBird.isEmpty ? "" : "\n" + compactIdentifiedBirdInstruction(identifiedBird))
+                + (identifiedBirds.isEmpty ? "" : "\n" + compactIdentifiedBirdInstruction(identifiedBirds))
         case .guided:
             return guidedUserPrompt(
                 existingDescription: existingDescription, existingKeywords: existingKeywords,
@@ -145,24 +145,42 @@ public struct AISuggestionService {
         }
     }
 
-    /// `BirdIdentificationService`'s confident pick, as "Common Name (Scientific name)". Sent last so
-    /// it reads as the final word after the long candidate list. The way out is limited to "clearly a
-    /// different kind of bird": the classifier beats the LLMs on look-alikes, which is exactly where
-    /// an LLM would otherwise talk itself out of it.
-    static func identifiedBirdInstruction(_ identifiedBird: String) -> String {
-        "A specialist bird classifier, run on this photo against the birds recently reported at this "
-            + "location, identified the main bird as \(identifiedBird). Treat this as the correct "
-            + "species: use this exact common and scientific name in the description and keywords, "
-            + "ahead of any species in the list above, and do not second-guess it between "
-            + "look-alikes. Only depart from it if the photo clearly shows a different kind of bird "
+    /// `BirdIdentificationService`'s confident picks, each "Common Name (Scientific name)". Sent last
+    /// so it reads as the final word after the long candidate list. The way out is limited to
+    /// "clearly a different kind of bird": the classifier beats the LLMs on look-alikes, which is
+    /// exactly where an LLM would otherwise talk itself out of it. Several species mean a mixed group,
+    /// each bird named on its own; a bird too small to name may be missing from the list.
+    static func identifiedBirdInstruction(_ identifiedBirds: [String]) -> String {
+        let intro = "A specialist bird classifier, run on this photo against the birds recently reported at this location, "
+        guard identifiedBirds.count > 1 else {
+            return intro + "identified the main bird as \(identifiedBirds.joined()). Treat this as the correct "
+                + "species: use this exact common and scientific name in the description and keywords, "
+                + "ahead of any species in the list above, and do not second-guess it between "
+                + "look-alikes. Only depart from it if the photo clearly shows a different kind of bird "
+                + "altogether."
+        }
+        return intro + "identified these species among the birds: \(spokenList(identifiedBirds)). Treat these as "
+            + "the correct species: use these exact common and scientific names in the description and "
+            + "keywords, ahead of any species in the list above, and do not second-guess them between "
+            + "look-alikes. Only depart from one if the photo clearly shows a different kind of bird "
             + "altogether."
     }
 
     /// The same for `.compact`'s small on-device models: short and direct, since they follow a
-    /// plain order better than a nuanced one. Given the common name only, like that profile's
-    /// candidate list; `attachScientificNames` adds the binomial afterwards.
-    static func compactIdentifiedBirdInstruction(_ identifiedBird: String) -> String {
-        "A bird classifier identified the bird as \(identifiedBird). Use this exact species name."
+    /// plain order better than a nuanced one. Given common names only, like that profile's
+    /// candidate list; `attachScientificNames` adds the binomials afterwards.
+    static func compactIdentifiedBirdInstruction(_ identifiedBirds: [String]) -> String {
+        guard identifiedBirds.count > 1 else {
+            return "A bird classifier identified the bird as \(identifiedBirds.joined()). Use this exact species name."
+        }
+        return "A bird classifier identified the birds as \(spokenList(identifiedBirds)). Use these exact species names."
+    }
+
+    /// "A, B and C". Written out rather than `ListFormatter`, which follows the user's locale while
+    /// the rest of the prompt is fixed English.
+    static func spokenList(_ items: [String]) -> String {
+        guard let last = items.last, items.count > 1 else { return items.joined() }
+        return items.dropLast().joined(separator: ", ") + " and " + last
     }
 
     /// The original prompt, unchanged — the only variant capable models (Mac/OpenRouter) use. Species-ID
