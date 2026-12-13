@@ -357,6 +357,17 @@ final class PhotoBrowserViewModel {
     /// common name the model produced (a deterministic lookup, not something the small on-device
     /// models reliably recall) — see `EBirdCandidateFormatting.insertScientificName`.
     private var birdScientificNamesByRepresentativeID: [PhotoAsset.ID: [String: String]] = [:]
+    /// The prompt's species (seasonal list) by eBird code: the codes the bird classifier scores
+    /// against, and the names its pick is given to the AI as.
+    private var birdPromptTaxaByRepresentativeID: [PhotoAsset.ID: [String: EBirdTaxonEntry]] = [:]
+    /// One instance for the app's lifetime, so the Core ML model loads once. Nil when the files
+    /// from `scripts/build-bioclip-model.py` haven't been copied into Documents/BirdClassifier (via
+    /// Finder or the Files app); the AI flow then runs as before.
+    @ObservationIgnored private lazy var birdClassifier: BirdClassifier? = {
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        let classifier = BirdClassifier(directory: documents.appendingPathComponent("BirdClassifier"))
+        return classifier.isInstalled ? classifier : nil
+    }()
     /// Capture-set representatives already reverse-geocoded this session — the once-per-set-per-session
     /// guard so re-viewing a set doesn't re-hit Nominatim. Mirrors `geocodeAppliedRepresentativeIDs`.
     private var geocodeAppliedRepresentativeIDs: Set<PhotoAsset.ID> = []
@@ -1728,7 +1739,8 @@ final class PhotoBrowserViewModel {
         {
             await lookupBirdCandidates(
                 representativeID: representativeID, county: region.county,
-                stateRegionCode: region.stateRegionCode)
+                stateRegionCode: region.stateRegionCode,
+                captureTimestampUTC: selectedCaptureSet?.representative?.captureTimestampUTC)
         }
     }
 
@@ -1778,7 +1790,8 @@ final class PhotoBrowserViewModel {
         geocodeRegionByRepresentativeID[representativeID] = (result.county, result.stateRegionCode)
         await lookupBirdCandidates(
             representativeID: representativeID, county: result.county,
-            stateRegionCode: result.stateRegionCode)
+            stateRegionCode: result.stateRegionCode,
+            captureTimestampUTC: representative.captureTimestampUTC)
         return result.keywordTokens
     }
 
@@ -1831,7 +1844,8 @@ final class PhotoBrowserViewModel {
     /// species back to a missing `EBIRD_API_KEY` (see [[project_xcode_env_vars]]/`APIKeyStore`).
     /// Ported from the Mac app's `lookupBirdCandidates`.
     private func lookupBirdCandidates(
-        representativeID: PhotoAsset.ID, county: String, stateRegionCode: String?
+        representativeID: PhotoAsset.ID, county: String, stateRegionCode: String?,
+        captureTimestampUTC: Int?
     ) async {
         guard let stateRegionCode else {
             Self.ebirdLogger.log("Bird candidates skipped: no eBird state region code for this location")
@@ -1859,8 +1873,13 @@ final class PhotoBrowserViewModel {
             return
         }
         let codes = regionList.codes
+        let promptCodes = await birdPromptSpeciesCodes(
+            allTimeCodes: codes, regionCode: regionCode, captureTimestampUTC: captureTimestampUTC,
+            cache: cache)
+        // Taxonomy for both lists: a recent sighting can be a county first, absent from all-time.
         guard let taxonomy = await birdTaxonomyEntries(
-            forSpeciesCodes: codes, regionListFetchedAt: regionList.fetchedAt, cache: cache) else {
+            forSpeciesCodes: Array(Set(codes + promptCodes)), regionListFetchedAt: regionList.fetchedAt,
+            cache: cache) else {
             Self.ebirdLogger.log("Bird candidates skipped: taxonomy fetch failed")
             return
         }
@@ -1869,7 +1888,7 @@ final class PhotoBrowserViewModel {
         // safe because the binomial is attached afterward by `attachScientificNames`, not produced by
         // the model.
         let candidateList = EBirdCandidateFormatting.buildCommonNameList(
-            speciesCodes: codes, taxonomy: taxonomy, limit: Self.birdCandidateListLimit)
+            speciesCodes: promptCodes, taxonomy: taxonomy, limit: Self.birdCandidateListLimit)
         guard !candidateList.isEmpty else {
             Self.ebirdLogger.log("Bird candidates skipped: 0 taxonomy matches")
             return
@@ -1877,9 +1896,50 @@ final class PhotoBrowserViewModel {
         birdCandidateSpeciesByRepresentativeID[representativeID] = candidateList
         birdScientificNamesByRepresentativeID[representativeID] =
             EBirdCandidateFormatting.scientificNameByCommonName(speciesCodes: codes, taxonomy: taxonomy)
+        let promptCodeSet = Set(promptCodes)
+        birdPromptTaxaByRepresentativeID[representativeID] = Dictionary(
+            taxonomy.filter { promptCodeSet.contains($0.speciesCode) && $0.category == "species" }
+                .map { ($0.speciesCode, $0) },
+            uniquingKeysWith: { first, _ in first })
         Self.ebirdLogger.log(
-            "Bird candidates: stored \(codes.count, privacy: .public) species for region=\(regionCode, privacy: .public)"
+            "Bird candidates: stored \(codes.count, privacy: .public) species, prompt=\(promptCodes.count, privacy: .public) for region=\(regionCode, privacy: .public)"
         )
+    }
+
+    /// The species the prompt offers: the region's last 30 days of sightings for a photo taken in
+    /// that window, else the all-time list. Only the prompt narrows; the binomial lookup keeps the
+    /// all-time list. Mirrors the Mac app's `birdPromptSpeciesCodes`.
+    private func birdPromptSpeciesCodes(
+        allTimeCodes: [String], regionCode: String, captureTimestampUTC: Int?, cache: EBirdCache
+    ) async -> [String] {
+        guard EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: captureTimestampUTC)
+        else { return allTimeCodes }
+        guard let recent = await birdRecentSpeciesCodes(forRegionCode: regionCode, cache: cache),
+            !recent.isEmpty
+        else {
+            Self.ebirdLogger.log(
+                "Bird candidates: recent sightings unavailable for region=\(regionCode, privacy: .public), using all-time list"
+            )
+            return allTimeCodes
+        }
+        return recent
+    }
+
+    /// Cached for a day under its own key beside the all-time lists. Mirrors the Mac app.
+    private func birdRecentSpeciesCodes(
+        forRegionCode regionCode: String, cache: EBirdCache
+    ) async -> [String]? {
+        let cacheKey = regionCode + "/recent"
+        if let cached = try? await cache.cachedSpeciesCodes(regionCode: cacheKey),
+            Date().timeIntervalSince(cached.fetchedAt) < 24 * 60 * 60
+        {
+            return cached.codes
+        }
+        guard let codes = try? await ebirdService.fetchRecentSpeciesCodes(
+            regionCode: regionCode, backDays: EBirdCandidateFormatting.recentSightingsDays)
+        else { return nil }
+        try? await cache.storeSpeciesCodes(codes, regionCode: cacheKey)
+        return codes
     }
 
     private func birdSpeciesCodes(
@@ -2361,12 +2421,15 @@ final class PhotoBrowserViewModel {
             ? .guided
             : (compactPromptModels.contains(aiModelText) ? .compact : .full)
 
+        let identifiedBird = await identifiedBird(
+            representativeID: representativeID, image: image,
+            commonNameOnly: promptProfile == .compact)
         let result = try await aiSuggestionService.suggest(
             provider: provider, model: selection.modelName, image: image,
             existingDescription: existingDescription, existingKeywords: existingKeywords,
             locationContext: locationContext, birdCandidateSpecies: birdCandidateSpecies,
             promptProfile: promptProfile,
-            birdCandidatesAreCommonNamesOnly: true)
+            birdCandidatesAreCommonNamesOnly: true, identifiedBird: identifiedBird)
         // Deterministically attach the Latin binomial the model likely omitted: if it named a bird
         // by a common name that's in the photo's eBird region taxonomy, look up the scientific name
         // and add it to the description (and as a keyword) — no fabrication, always correct.
@@ -2405,6 +2468,21 @@ final class PhotoBrowserViewModel {
             }
         }
         return (description, keywords, result)
+    }
+
+    /// The bird classifier's confident pick from the photo's seasonal list, or "" when there is no
+    /// list, no installed model, no bird or no confident pick. `.compact` takes the common name
+    /// alone, matching its candidate list; the binomial is attached afterwards either way.
+    private func identifiedBird(
+        representativeID: PhotoAsset.ID?, image: CGImage, commonNameOnly: Bool
+    ) async -> String {
+        guard let classifier = birdClassifier,
+            let taxa = representativeID.flatMap({ birdPromptTaxaByRepresentativeID[$0] })
+        else { return "" }
+        let pick = await BirdIdentificationService.identify(
+            image, speciesCodes: Array(taxa.keys), classifier: classifier)
+        guard let taxon = pick.flatMap({ taxa[$0.speciesCode] }) else { return "" }
+        return commonNameOnly ? taxon.commonName : "\(taxon.commonName) (\(taxon.scientificName))"
     }
 
     /// AI description/keyword suggestion for the current selection — ported from the Mac app's

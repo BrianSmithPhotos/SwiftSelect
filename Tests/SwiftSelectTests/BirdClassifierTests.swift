@@ -74,6 +74,19 @@ final class SpeciesEmbeddingTableTests: XCTestCase {
     }
 }
 
+final class BirdClassifierCompiledNameTests: XCTestCase {
+    func testCompiledNameFollowsThePackageModificationTime() throws {
+        let package = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try Data().write(to: package)
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_765_000_000)], ofItemAtPath: package.path)
+        XCTAssertEqual(BirdClassifier.compiledFileName(for: package), "BioCLIP2Image-1765000000.mlmodelc")
+        try FileManager.default.setAttributes(
+            [.modificationDate: Date(timeIntervalSince1970: 1_766_000_000)], ofItemAtPath: package.path)
+        XCTAssertEqual(BirdClassifier.compiledFileName(for: package), "BioCLIP2Image-1766000000.mlmodelc")
+    }
+}
+
 final class BirdIdentificationServiceTests: XCTestCase {
     func testConfidentPickNeedsMostOfTheProbability() {
         let least = BirdSpeciesScore(speciesCode: "leasan", probability: 0.76)

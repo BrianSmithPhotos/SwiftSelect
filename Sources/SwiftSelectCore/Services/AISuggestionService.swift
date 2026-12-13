@@ -135,6 +135,7 @@ public struct AISuggestionService {
                 locationContext: locationContext, category: category,
                 birdCandidateSpecies: birdCandidateSpecies,
                 birdCandidatesAreCommonNamesOnly: birdCandidatesAreCommonNamesOnly)
+                + (identifiedBird.isEmpty ? "" : "\n" + compactIdentifiedBirdInstruction(identifiedBird))
         case .guided:
             return guidedUserPrompt(
                 existingDescription: existingDescription, existingKeywords: existingKeywords,
@@ -147,8 +148,7 @@ public struct AISuggestionService {
     /// `BirdIdentificationService`'s confident pick, as "Common Name (Scientific name)". Sent last so
     /// it reads as the final word after the long candidate list. The way out is limited to "clearly a
     /// different kind of bird": the classifier beats the LLMs on look-alikes, which is exactly where
-    /// an LLM would otherwise talk itself out of it. The `.compact` profile (iPad's small models)
-    /// doesn't take it yet.
+    /// an LLM would otherwise talk itself out of it.
     static func identifiedBirdInstruction(_ identifiedBird: String) -> String {
         "A specialist bird classifier, run on this photo against the birds recently reported at this "
             + "location, identified the main bird as \(identifiedBird). Treat this as the correct "
@@ -156,6 +156,13 @@ public struct AISuggestionService {
             + "ahead of any species in the list above, and do not second-guess it between "
             + "look-alikes. Only depart from it if the photo clearly shows a different kind of bird "
             + "altogether."
+    }
+
+    /// The same for `.compact`'s small on-device models: short and direct, since they follow a
+    /// plain order better than a nuanced one. Given the common name only, like that profile's
+    /// candidate list; `attachScientificNames` adds the binomial afterwards.
+    static func compactIdentifiedBirdInstruction(_ identifiedBird: String) -> String {
+        "A bird classifier identified the bird as \(identifiedBird). Use this exact species name."
     }
 
     /// The original prompt, unchanged — the only variant capable models (Mac/OpenRouter) use. Species-ID

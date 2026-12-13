@@ -387,10 +387,11 @@ final class AISuggestionServiceTests: XCTestCase {
             identifiedBird: ""))
     }
 
-    func testCompactPromptDoesNotTakeTheIdentifiedBirdYet() {
+    func testCompactPromptEndsWithTheShortIdentifiedBirdLine() {
         let prompt = AISuggestionService.buildUserPrompt(
             existingDescription: "", existingKeywords: "", locationContext: "", category: .bird,
-            promptProfile: .compact, identifiedBird: "American Coot (Fulica americana)")
+            promptProfile: .compact, identifiedBird: "American Coot")
+        XCTAssertTrue(prompt.hasSuffix("\nA bird classifier identified the bird as American Coot. Use this exact species name."))
         XCTAssertFalse(prompt.contains("specialist bird classifier"))
     }
 
