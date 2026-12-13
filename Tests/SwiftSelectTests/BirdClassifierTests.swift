@@ -74,16 +74,18 @@ final class SpeciesEmbeddingTableTests: XCTestCase {
     }
 }
 
-final class BirdClassifierCompiledNameTests: XCTestCase {
-    func testCompiledNameFollowsThePackageModificationTime() throws {
-        let package = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+final class CompiledModelCacheTests: XCTestCase {
+    func testCompiledNameFollowsThePackageNameAndModificationTime() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let package = folder.appendingPathComponent("BioCLIP2Image.mlpackage")
         try Data().write(to: package)
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSince1970: 1_765_000_000)], ofItemAtPath: package.path)
-        XCTAssertEqual(BirdClassifier.compiledFileName(for: package), "BioCLIP2Image-1765000000.mlmodelc")
+        XCTAssertEqual(CompiledModelCache.compiledFileName(for: package), "BioCLIP2Image-1765000000.mlmodelc")
         try FileManager.default.setAttributes(
             [.modificationDate: Date(timeIntervalSince1970: 1_766_000_000)], ofItemAtPath: package.path)
-        XCTAssertEqual(BirdClassifier.compiledFileName(for: package), "BioCLIP2Image-1766000000.mlmodelc")
+        XCTAssertEqual(CompiledModelCache.compiledFileName(for: package), "BioCLIP2Image-1766000000.mlmodelc")
     }
 }
 

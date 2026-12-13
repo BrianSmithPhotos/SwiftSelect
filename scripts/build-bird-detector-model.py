@@ -15,7 +15,7 @@ model keeps, so the outputs reorder even when the conversion is sound.
 torch is pinned to the newest release coremltools is tested with.
 
 Writes to OUT_DIR (the same folder as the BioCLIP files, so one folder holds both models):
-    RTDETRBird.mlpackage     fp16, input "pixels" [1, 3, 640, 640]: RGB plainly resized to
+    RTDETRBird.mlpackage     fp16, input "pixels" [1, 3, 640, 640]: RGB resized (PIL bilinear) to
                              640x640 (aspect not kept), scaled to 0...1, no normalising.
                              Outputs per query (300): "birdScores" [1, 300] probability and
                              "boxes" [1, 300, 4] centre x, centre y, width, height, all 0...1.
