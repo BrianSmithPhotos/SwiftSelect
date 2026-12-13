@@ -31,6 +31,18 @@ public enum EBirdCandidateFormatting {
         return taxonomyFetchedAt < regionListFetchedAt || now.timeIntervalSince(taxonomyFetchedAt) >= maxAge
     }
 
+    /// eBird's recent-observations window, in days: the endpoint's maximum.
+    public static let recentSightingsDays = 30
+
+    /// Whether the recent-sightings list describes the season a photo was taken in. That list
+    /// always covers the 30 days before now, so it only fits a photo taken inside that window. An
+    /// older photo, or one with no capture time, keeps the all-time list.
+    public static func usesRecentSightings(captureTimestampUTC: Int?, now: Date = Date()) -> Bool {
+        guard let captureTimestampUTC else { return false }
+        let age = now.timeIntervalSince1970 - TimeInterval(captureTimestampUTC)
+        return age >= 0 && age <= TimeInterval(recentSightingsDays) * 24 * 60 * 60
+    }
+
     private static func normalize(_ name: String) -> String {
         var lowercased = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         for suffix in strippedSuffixes where lowercased.hasSuffix(suffix) {

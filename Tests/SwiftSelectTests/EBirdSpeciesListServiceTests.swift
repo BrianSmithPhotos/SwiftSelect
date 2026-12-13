@@ -117,6 +117,29 @@ final class EBirdSpeciesListServiceTests: XCTestCase {
         XCTAssertEqual(codes, ["comrav", "houfin"])
     }
 
+    func testFetchRecentSpeciesCodesAsksForTheWindowAndReadsSpeciesCodes() async throws {
+        var requestedURL: URL?
+        MockEBirdURLProtocol.requestHandler = { [self] request in
+            requestedURL = request.url
+            return jsonResponse(
+                for: request,
+                body: #"""
+                [
+                    {"speciesCode": "leasan", "comName": "Least Sandpiper", "obsDt": "2026-12-12 08:59"},
+                    {"speciesCode": "dunlin", "comName": "Dunlin", "obsDt": "2026-12-11 15:20"},
+                    {"comName": "Missing code"}
+                ]
+                """#)
+        }
+        let service = EBirdSpeciesListService(session: makeSession())
+
+        let codes = try await service.fetchRecentSpeciesCodes(regionCode: "US-CA-041", backDays: 30)
+
+        XCTAssertEqual(codes, ["leasan", "dunlin"])
+        XCTAssertEqual(requestedURL?.path, "/v2/data/obs/US-CA-041/recent")
+        XCTAssertEqual(requestedURL?.query, "back=30")
+    }
+
     func testGetThrowsInvalidResponseOnNon200Status() async {
         MockEBirdURLProtocol.requestHandler = { request in
             let response = HTTPURLResponse(

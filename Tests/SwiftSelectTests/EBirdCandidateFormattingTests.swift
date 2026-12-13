@@ -9,6 +9,34 @@ final class EBirdCandidateFormattingTests: XCTestCase {
     private let day: TimeInterval = 24 * 60 * 60
     private let now = Date(timeIntervalSince1970: 2_000_000_000)
 
+    // MARK: - usesRecentSightings
+
+    func testPhotoFromTodayUsesRecentSightings() {
+        let capture = Int(now.timeIntervalSince1970 - 3600)
+        XCTAssertTrue(EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: capture, now: now))
+    }
+
+    func testPhotoThirtyDaysOldStillUsesRecentSightings() {
+        let capture = Int(now.timeIntervalSince1970 - 30 * day)
+        XCTAssertTrue(EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: capture, now: now))
+    }
+
+    func testPhotoOlderThanThirtyDaysKeepsAllTimeList() {
+        let capture = Int(now.timeIntervalSince1970 - 31 * day)
+        XCTAssertFalse(EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: capture, now: now))
+    }
+
+    /// A capture time ahead of the clock means a wrong camera clock or zone; the window says
+    /// nothing reliable about it.
+    func testPhotoFromTheFutureKeepsAllTimeList() {
+        let capture = Int(now.timeIntervalSince1970 + day)
+        XCTAssertFalse(EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: capture, now: now))
+    }
+
+    func testPhotoWithoutCaptureTimeKeepsAllTimeList() {
+        XCTAssertFalse(EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: nil, now: now))
+    }
+
     func testTaxonomyOlderThanRegionListIsStaleEvenWithinMaxAge() {
         XCTAssertTrue(
             EBirdCandidateFormatting.isTaxonomyStale(

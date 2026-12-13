@@ -1245,7 +1245,8 @@ final class SourceBrowserViewModel {
         locationContextByRepresentativeID[representativeID] = result.contextText
         await lookupBirdCandidates(
             representativeID: representativeID, county: result.county,
-            stateRegionCode: result.stateRegionCode)
+            stateRegionCode: result.stateRegionCode,
+            captureTimestampUTC: selectedCaptureSet?.representative?.captureTimestampUTC)
 
         let tokens = result.keywordTokens
         locationKeywordsByRepresentativeID[representativeID] = tokens
@@ -1310,7 +1311,8 @@ final class SourceBrowserViewModel {
         locationKeywordsByRepresentativeID[representativeID] = result.keywordTokens
         await lookupBirdCandidates(
             representativeID: representativeID, county: result.county,
-            stateRegionCode: result.stateRegionCode)
+            stateRegionCode: result.stateRegionCode,
+            captureTimestampUTC: representative.captureTimestampUTC)
         return (result.keywordTokens, timelineGPS)
     }
 
@@ -1347,7 +1349,8 @@ final class SourceBrowserViewModel {
     /// fabricated species name back to a missing `EBIRD_API_KEY` (env var or Keychain, see
     /// `APIKeyStore`).
     private func lookupBirdCandidates(
-        representativeID: PhotoAsset.ID, county: String, stateRegionCode: String?
+        representativeID: PhotoAsset.ID, county: String, stateRegionCode: String?,
+        captureTimestampUTC: Int?
     ) async {
         guard let stateRegionCode else {
             Self.ebirdLogger.log("Bird candidates skipped: no eBird state region code for this location")
@@ -1382,14 +1385,19 @@ final class SourceBrowserViewModel {
             return
         }
         let codes = regionList.codes
+        let promptCodes = await birdPromptSpeciesCodes(
+            allTimeCodes: codes, regionCode: regionCode, captureTimestampUTC: captureTimestampUTC,
+            cache: cache)
+        // Taxonomy for both lists: a recent sighting can be a county first, absent from all-time.
         guard let taxonomy = await birdTaxonomyEntries(
-            forSpeciesCodes: codes, regionListFetchedAt: regionList.fetchedAt, cache: cache) else {
+            forSpeciesCodes: Array(Set(codes + promptCodes)), regionListFetchedAt: regionList.fetchedAt,
+            cache: cache) else {
             Self.ebirdLogger.log("Bird candidates skipped: taxonomy fetch failed")
             return
         }
 
         let candidateList = EBirdCandidateFormatting.buildCandidateList(
-            speciesCodes: codes, taxonomy: taxonomy, limit: Self.birdCandidateListLimit)
+            speciesCodes: promptCodes, taxonomy: taxonomy, limit: Self.birdCandidateListLimit)
         guard !candidateList.isEmpty else {
             Self.ebirdLogger.log(
                 "Bird candidates skipped: 0 taxonomy matches for \(codes.count, privacy: .public) species codes in region=\(regionCode, privacy: .public)"
@@ -1400,8 +1408,46 @@ final class SourceBrowserViewModel {
         birdScientificNamesByRepresentativeID[representativeID] =
             EBirdCandidateFormatting.scientificNameByCommonName(speciesCodes: codes, taxonomy: taxonomy)
         Self.ebirdLogger.log(
-            "Bird candidates: region=\(regionCode, privacy: .public) for=\(representativeID.lastPathComponent, privacy: .public) speciesCodes=\(codes.count, privacy: .public) matched=\(taxonomy.count, privacy: .public)"
+            "Bird candidates: region=\(regionCode, privacy: .public) for=\(representativeID.lastPathComponent, privacy: .public) speciesCodes=\(codes.count, privacy: .public) prompt=\(promptCodes.count, privacy: .public) matched=\(taxonomy.count, privacy: .public)"
         )
+    }
+
+    /// The species the prompt offers: the region's last 30 days of sightings for a photo taken in
+    /// that window, else the all-time list. Only the prompt narrows. The binomial lookup keeps the
+    /// all-time list, so a bird the user names that nobody reported this month still gets its
+    /// scientific name.
+    private func birdPromptSpeciesCodes(
+        allTimeCodes: [String], regionCode: String, captureTimestampUTC: Int?, cache: EBirdCache
+    ) async -> [String] {
+        guard EBirdCandidateFormatting.usesRecentSightings(captureTimestampUTC: captureTimestampUTC)
+        else { return allTimeCodes }
+        guard let recent = await birdRecentSpeciesCodes(forRegionCode: regionCode, cache: cache),
+            !recent.isEmpty
+        else {
+            Self.ebirdLogger.log(
+                "Bird candidates: recent sightings unavailable for region=\(regionCode, privacy: .public), using all-time list"
+            )
+            return allTimeCodes
+        }
+        return recent
+    }
+
+    /// Cached under its own key in the same table as the all-time lists, for a day: the window
+    /// moves daily, while the all-time list barely changes in a month.
+    private func birdRecentSpeciesCodes(
+        forRegionCode regionCode: String, cache: EBirdCache
+    ) async -> [String]? {
+        let cacheKey = regionCode + "/recent"
+        if let cached = try? await cache.cachedSpeciesCodes(regionCode: cacheKey),
+            Date().timeIntervalSince(cached.fetchedAt) < 24 * 60 * 60
+        {
+            return cached.codes
+        }
+        guard let codes = try? await ebirdService.fetchRecentSpeciesCodes(
+            regionCode: regionCode, backDays: EBirdCandidateFormatting.recentSightingsDays)
+        else { return nil }
+        try? await cache.storeSpeciesCodes(codes, regionCode: cacheKey)
+        return codes
     }
 
     private func birdSpeciesCodes(

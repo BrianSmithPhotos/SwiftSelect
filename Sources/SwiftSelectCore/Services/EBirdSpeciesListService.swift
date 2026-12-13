@@ -102,6 +102,22 @@ public struct EBirdSpeciesListService {
         return codes
     }
 
+    /// Species codes reported in `regionCode` over the last `backDays` days (eBird caps this at
+    /// 30). The seasonal counterpart to `fetchSpeciesCodes`: the all-time list offers a December
+    /// photo every summer and passage species the county ever had (Ruddy Turnstone in Marin), and
+    /// the model takes them. The endpoint returns one observation per species, newest first.
+    public func fetchRecentSpeciesCodes(regionCode: String, backDays: Int) async throws -> [String] {
+        let url = Self.baseURL.appendingPathComponent("data/obs/\(regionCode)/recent")
+        var components = URLComponents(url: url, resolvingAgainstBaseURL: false)!
+        components.queryItems = [URLQueryItem(name: "back", value: String(backDays))]
+        let data = try await get(components.url!)
+
+        guard let rows = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else {
+            throw EBirdError.invalidResponse
+        }
+        return rows.compactMap { $0["speciesCode"] as? String }
+    }
+
     private func get(_ url: URL) async throws -> Data {
         guard let apiKey = Self.apiKey, !apiKey.isEmpty else { throw EBirdError.missingAPIKey }
 
