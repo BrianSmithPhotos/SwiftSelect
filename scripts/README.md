@@ -1612,3 +1612,19 @@ which is below the 0.57 that Shadow +7 has at input 32 from genuine measured cur
 contrast stops being the outlier. Denser than that does not help: at 8-level spacing
 throughout the worst break is still 0.50. Same shape as the junk-brightest-level defect - a
 statistic that averages over the flaw will not report the flaw.
+
+## build-bioclip-model.py
+
+Builds the local bird classifier's files: BioCLIP 2's image encoder converted to Core ML, plus one
+text embedding per eBird species (the whole world taxonomy, about 11,000 rows, so it works on trips
+too; the photo's eBird region picks which rows to score at run time). Built on this Mac instead of
+downloaded, so nothing is published. Needs `EBIRD_API_KEY` for the taxonomy. Takes about 2 minutes
+and writes about 615 MB.
+
+```
+EBIRD_API_KEY=... scripts/build-bioclip-model.py ~/Library/Application\ Support/SwiftSelect/BirdClassifier
+```
+
+Fails if the Core ML output drifts from PyTorch (cosine under 0.999), so a new torch/coremltools
+pairing can't silently ship a worse model. `manifest.json` records the model revision and text
+template; rebuild after an eBird taxonomy update (usually October) to pick up splits.
