@@ -1628,3 +1628,21 @@ EBIRD_API_KEY=... scripts/build-bioclip-model.py ~/Library/Application\ Support/
 Fails if the Core ML output drifts from PyTorch (cosine under 0.999), so a new torch/coremltools
 pairing can't silently ship a worse model. `manifest.json` records the model revision and text
 template; rebuild after an eBird taxonomy update (usually October) to pick up splits.
+
+## build-bird-detector-model.py
+
+Builds the local bird detector: RT-DETR v2 (COCO-trained, Apache-2.0) converted to Core ML and cut
+down to its bird class, so a photo with several birds can be cropped and classified one bird at a
+time. Writes `RTDETRBird.mlpackage` (about 82 MB) and `detector-manifest.json` into the same folder
+as the BioCLIP files. Takes about 30 seconds.
+
+```
+scripts/build-bird-detector-model.py ~/Library/Application\ Support/SwiftSelect/BirdClassifier PHOTO.jpg
+```
+
+`PHOTO.jpg` is any photo with a bird in it. The script prints each bird it finds and fails if Core
+ML's scores or boxes drift from PyTorch's on those birds. Random noise can't stand in: with nothing
+confident in it, fp16 rounding changes which candidate regions the model keeps, so its outputs
+reorder even when the conversion is sound. The input size is fixed at 640x640. The upstream model
+computes sizes from tensor shapes as it runs, which Core ML can't convert, so the script patches
+those to constants taken from one run before tracing.
