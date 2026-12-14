@@ -60,6 +60,7 @@ public enum BirdIdentificationService {
                 logger.log("Bird ID: detector found no bird, trying the whole frame")
                 return await identify(image, speciesCodes: speciesCodes, classifier: classifier).map { [$0] } ?? []
             }
+            logger.log("Bird ID: image=\(image.width, privacy: .public)x\(image.height, privacy: .public) birds=\(birds.count, privacy: .public)")
             var picks: [BirdSpeciesScore] = []
             for bird in birds {
                 var framings: [[BirdSpeciesScore]] = []
@@ -68,9 +69,13 @@ public enum BirdIdentificationService {
                     framings.append(try await classifier.classify(crop, speciesCodes: speciesCodes))
                 }
                 let scores = averaged(framings)
-                let top = scores.first.map { "\($0.speciesCode)=\(String(format: "%.2f", $0.probability))" } ?? "none"
-                logger.log("Bird ID: detected=\(bird.score, format: .fixed(precision: 2), privacy: .public) top=\(top, privacy: .public)")
-                if let pick = confidentPick(scores), !picks.contains(where: { $0.speciesCode == pick.speciesCode }) {
+                let top = scores.first.map(described) ?? "none"
+                let crops = framings.map { $0.first.map(described) ?? "none" }.joined(separator: " ")
+                let boxText = [bird.box.minX, bird.box.minY, bird.box.width, bird.box.height]
+                    .map { String(format: "%.3f", $0) }.joined(separator: ",")
+                logger.log("Bird ID: detected=\(bird.score, format: .fixed(precision: 2), privacy: .public) top=\(top, privacy: .public) crops=\(crops, privacy: .public) box=\(boxText, privacy: .public)")
+                if let pick = agreedPick(scores, framings: framings),
+                    !picks.contains(where: { $0.speciesCode == pick.speciesCode }) {
                     picks.append(pick)
                 }
             }
@@ -110,6 +115,21 @@ public enum BirdIdentificationService {
         return totals
             .map { BirdSpeciesScore(speciesCode: $0.key, probability: $0.value / Float(framings.count)) }
             .sorted { $0.probability > $1.probability }
+    }
+
+    /// `confidentPick` of the averaged scores, kept only when the widest crop (the last framing)
+    /// also ranks it first. The wide crop sees the whole bird in its setting and was stable across
+    /// decodes, while close crops of a backlit female Bufflehead read Common Goldeneye at 0.52 from
+    /// the Mac's RAW decode and 0.67 from the iPad's, so no bar on the average alone held it.
+    static func agreedPick(_ scores: [BirdSpeciesScore], framings: [[BirdSpeciesScore]]) -> BirdSpeciesScore? {
+        guard let pick = confidentPick(scores),
+            framings.last?.first?.speciesCode == pick.speciesCode
+        else { return nil }
+        return pick
+    }
+
+    private static func described(_ score: BirdSpeciesScore) -> String {
+        "\(score.speciesCode)=\(String(format: "%.2f", score.probability))"
     }
 
     static func confidentPick(_ scores: [BirdSpeciesScore]) -> BirdSpeciesScore? {

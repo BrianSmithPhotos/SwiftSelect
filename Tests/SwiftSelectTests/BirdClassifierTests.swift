@@ -100,6 +100,18 @@ final class BirdIdentificationServiceTests: XCTestCase {
         XCTAssertNil(BirdIdentificationService.confidentPick([]))
     }
 
+    func testPickMustAlsoLeadTheWidestCrop() {
+        let close = [BirdSpeciesScore(speciesCode: "comgol", probability: 0.9), BirdSpeciesScore(speciesCode: "buffle", probability: 0.1)]
+        let wide = [BirdSpeciesScore(speciesCode: "buffle", probability: 0.9), BirdSpeciesScore(speciesCode: "comgol", probability: 0.1)]
+        let goldeneyeLed = [close, close, wide]
+        XCTAssertEqual(BirdIdentificationService.averaged(goldeneyeLed).first?.speciesCode, "comgol")
+        XCTAssertNil(BirdIdentificationService.agreedPick(
+            BirdIdentificationService.averaged(goldeneyeLed), framings: goldeneyeLed))
+        let bufflehead = [close, wide, wide]
+        XCTAssertEqual(BirdIdentificationService.agreedPick(
+            BirdIdentificationService.averaged(bufflehead), framings: bufflehead)?.speciesCode, "buffle")
+    }
+
     func testCropIsTheBoxInPixelsPaddedEachSideWithinTheFrame() throws {
         let image = try XCTUnwrap(CGContext(
             data: nil, width: 1000, height: 500, bitsPerComponent: 8, bytesPerRow: 4000,
@@ -197,8 +209,8 @@ final class BirdClassifierModelTests: XCTestCase {
     }
 
     /// Three backlit female Buffleheads (L1099795, 2026-12-13). One faces the camera with its cheek
-    /// patch hidden; from the RAW its close crops read Common Goldeneye and the average came to
-    /// 0.52, so a 0.5 bar named a Goldeneye that was not there.
+    /// patch hidden; its close crops read Common Goldeneye (average 0.52 on the Mac, 0.67 on the
+    /// iPad) while its widest crop says Bufflehead, which is what keeps the Goldeneye out.
     func testBackLitFemaleBuffleheadIsNotNamedAsAGoldeneye() async throws {
         let (classifier, image) = try loaded("L1099795.ORF", fullResolution: true)
         let picks = await BirdIdentificationService.identifyEach(
