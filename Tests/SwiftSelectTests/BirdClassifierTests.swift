@@ -95,6 +95,8 @@ final class BirdIdentificationServiceTests: XCTestCase {
         XCTAssertEqual(BirdIdentificationService.confidentPick([least]), least)
         XCTAssertNil(BirdIdentificationService.confidentPick(
             [BirdSpeciesScore(speciesCode: "leasan", probability: 0.45)]))
+        XCTAssertNil(BirdIdentificationService.confidentPick(
+            [BirdSpeciesScore(speciesCode: "comgol", probability: 0.52)]))
         XCTAssertNil(BirdIdentificationService.confidentPick([]))
     }
 
@@ -194,12 +196,26 @@ final class BirdClassifierModelTests: XCTestCase {
         XCTAssertEqual(picks.map(\.speciesCode), ["leasan"])
     }
 
+    /// Three backlit female Buffleheads (L1099795, 2026-12-13). One faces the camera with its cheek
+    /// patch hidden; from the RAW its close crops read Common Goldeneye and the average came to
+    /// 0.52, so a 0.5 bar named a Goldeneye that was not there.
+    func testBackLitFemaleBuffleheadIsNotNamedAsAGoldeneye() async throws {
+        let (classifier, image) = try loaded("L1099795.ORF", fullResolution: true)
+        let picks = await BirdIdentificationService.identifyEach(
+            image, speciesCodes: divingDucks, classifier: classifier, detector: try installedDetector())
+        XCTAssertEqual(picks.map(\.speciesCode), ["buffle"])
+    }
+
     func testSingleCootIsNamed() async throws {
         let (classifier, image) = try loaded("L1099557.JPG", fullResolution: true)
         let picks = await BirdIdentificationService.identifyEach(
             image, speciesCodes: candidates, classifier: classifier, detector: try installedDetector())
         XCTAssertEqual(picks.map(\.speciesCode), ["y00475"])
     }
+
+    /// Female diving ducks a Bufflehead is confused with, from the Marin December list.
+    private let divingDucks = ["buffle", "comgol", "bargol", "gresca", "lessca", "rinduc", "commer", "hoomer",
+                               "rebmer", "rudduc", "lotduc", "whwsco2", "sursco", "y00475", "mallar3"]
 
     private func installedDetector() throws -> BirdDetector {
         let detector = BirdDetector(directory: try BirdClassifier.defaultDirectory())

@@ -9,9 +9,11 @@ import os
 public enum BirdIdentificationService {
     /// Non-birds on a real shoot scored exactly 0.00; birds on rocks 0.15 and up.
     static let birdGate: Float = 0.05
-    /// The top species must hold most of the probability. Every correct pick so far scored 0.76 or
-    /// more; below half the model is choosing between look-alikes and the LLM is left to decide.
-    static let confidentProbability: Float = 0.5
+    /// The top species must hold well over half the probability; below that the model is choosing
+    /// between look-alikes and the LLM is left to decide. 0.5 let a backlit female Bufflehead
+    /// through as Common Goldeneye 0.52. Across 113 birds on one shoot, the only correct picks
+    /// under 0.6 were birds whose species another bird in the same frame already named.
+    static let confidentProbability: Float = 0.6
     private static let logger = Logger(subsystem: "SwiftSelect", category: "BirdClassifier")
 
     /// The confident species pick, or nil when there's no bird, no confident pick, or no model.
