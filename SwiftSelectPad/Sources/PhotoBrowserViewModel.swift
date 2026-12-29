@@ -1244,7 +1244,6 @@ final class PhotoBrowserViewModel {
             defer { isProcessing = false }
             guard let stagingStore = await ensureSidecarStagingStore() else { return }
             var failures: [String] = []
-            var processedPaths: [String] = []
             for asset in assets {
                 var asset = asset
                 processStatusMessage =
@@ -1264,14 +1263,15 @@ final class PhotoBrowserViewModel {
                             asset: asset, renameContext: context, libraryRoot: libraryRootURL,
                             identity: identityByID[asset.id])
                     }
-                    processedPaths.append(asset.url.path)
+                    // Marked per file, not once at the end: if iPadOS kills the app mid-run, the next
+                    // session run must not copy the finished files again.
+                    if let folderPath {
+                        await markAssetsProcessed([asset.url.path], inFolder: folderPath)
+                    }
                 } catch {
                     failures.append("\(asset.url.lastPathComponent): \(error.localizedDescription)")
                 }
                 processedFileCount += 1
-            }
-            if let folderPath, !processedPaths.isEmpty {
-                await markAssetsProcessed(processedPaths, inFolder: folderPath)
             }
             let successCount = assets.count - failures.count
             if failures.isEmpty {
