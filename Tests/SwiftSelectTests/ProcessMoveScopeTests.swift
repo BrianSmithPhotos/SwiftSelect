@@ -29,4 +29,16 @@ final class ProcessMoveScopeTests: XCTestCase {
 
         XCTAssertEqual(assets, firstSet.members + secondSet.members)
     }
+
+    func testSessionScopeLeavesOutProcessedFilesButKeepsTheRestOfTheirSet() {
+        let done = CaptureSet(members: [makeAsset("P1010042.JPG"), makeAsset("P1010042.RW2")])
+        let partlyDone = CaptureSet(members: [makeAsset("P1010099.JPG"), makeAsset("P1010099.RW2")])
+
+        let assets = ProcessMoveScope.session(
+            [done, partlyDone],
+            excludingPaths: ["/card/P1010042.JPG", "/card/P1010042.RW2", "/card/P1010099.JPG"]
+        ).assets
+
+        XCTAssertEqual(assets, [makeAsset("P1010099.RW2")])
+    }
 }

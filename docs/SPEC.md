@@ -416,7 +416,8 @@ exist nowhere but the index, and the photographs they describe are on the NAS.
 
 ## 5. Process & move
 
-- Scopes: single image, capture set, current (manual) selection, or the whole session.
+- Scopes: single image, capture set, current (manual) selection, or the whole session. On the iPad
+  the session scope leaves out files already processed; the other three always reprocess.
   - "Current (manual) selection" prefers the preview filmstrip's ring-selection (§1) when the user
     has narrowed it to a proper subset; otherwise it falls back to the grid's multi-select, expanded
     to full capture-group membership. This lets the filmstrip's narrowing double as a process/move

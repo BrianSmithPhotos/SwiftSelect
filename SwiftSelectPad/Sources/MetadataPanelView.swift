@@ -334,9 +334,9 @@ struct MetadataPanelView: View {
             .disabled(!viewModel.hasMultiSelection || viewModel.isProcessing)
 
             Button("Process (Session)") {
-                viewModel.process(scope: .session(viewModel.captureSets))
+                viewModel.process(scope: viewModel.sessionScope)
             }
-            .disabled(viewModel.captureSets.isEmpty || viewModel.isProcessing)
+            .disabled(viewModel.sessionScope.assets.isEmpty || viewModel.isProcessing)
 
             if PhotoAssetLoader.isRaw(asset.url) {
                 Button("Open in myGreycard") {

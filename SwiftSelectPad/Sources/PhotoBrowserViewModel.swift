@@ -247,9 +247,9 @@ final class PhotoBrowserViewModel {
         UserDefaults.standard.data(forKey: PhotoBrowserViewModel.timelineBookmarkKey) != nil
 
     /// Paths (within the currently loaded folder) that have already been through Process & Move at
-    /// least once — drives a non-blocking "processed" indicator, the same purely-informational role
-    /// as the Mac app's `processedAssetPaths`. Never hides or disables anything: reprocessing must
-    /// stay freely available.
+    /// least once — drives a "processed" indicator, as the Mac app's `processedAssetPaths` does, and
+    /// is what `sessionScope` leaves out. The other three scopes ignore it, so reprocessing stays
+    /// freely available.
     private(set) var processedAssetPaths: Set<String> = []
     private var processedStore: ProcessedStateStore?
 
@@ -1199,6 +1199,11 @@ final class PhotoBrowserViewModel {
                 return
             }
         }
+    }
+
+    /// What "Process (Session)" acts on: every loaded file not already processed.
+    var sessionScope: ProcessMoveScope {
+        .session(captureSets, excludingPaths: processedAssetPaths)
     }
 
     /// Resolves `scope` to its concrete assets (see `ProcessMoveScope.assets`) and copies each into
